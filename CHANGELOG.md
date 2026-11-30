@@ -6,6 +6,14 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.12.1] - 2026-11-30
+
+### 🐛 Correcciones
+- **Compatibilidad de Informe de Glosas con Driver ODBC Nativo de Windows (`SQL Server`)**: Conversión de parámetros de fecha en `DghSqlGlosasProvider` (`fetch_records` y `fetch_breakdowns`) a `datetime(YYYY, MM, DD, 0, 0, 0)` (`SQL_TYPE_TIMESTAMP`) y ajuste de `Connection Timeout` en `build_connection_string()` para que las consultas SQL funcionen sin errores (`HYC00`) en equipos sin *ODBC Driver 17/18* instalado, conservando la protección frente a `DATEFORMAT dmy`.
+- **Corrección de `KeyError: 'usuario_auditor'` en Fallback de Previsualización**: Merge automático con `DEFAULT_COLUMN_MAPPING` en `ExternalTableSchema.__post_init__()` y acceso seguro `.get()` en `_generate_preview_records()`, evitando que un fallo de conexión SQL sea enmascarado por `'usuario_auditor'` y mostrando siempre el diagnóstico real en el banner.
+
+---
+
 ## [0.12.0] - 2026-11-27
 
 ### ✨ Nuevas Características

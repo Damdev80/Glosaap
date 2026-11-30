@@ -263,7 +263,8 @@ class DghSqlGlosasProvider:
         )
         if "17" in driver or "18" in driver:
             conn_str += "Encrypt=no;TrustServerCertificate=yes;"
-        conn_str += f"Connection Timeout={min(self.timeout, 10)};"
+        if any(ver in driver for ver in ("13", "17", "18")):
+            conn_str += f"Connection Timeout={min(self.timeout, 10)};"
         return conn_str
 
     def test_connection(
@@ -329,6 +330,11 @@ class DghSqlGlosasProvider:
         if d_hasta < d_desde:
             d_desde, d_hasta = d_hasta, d_desde
         return d_desde, d_hasta, d_hasta + timedelta(days=1)
+
+    @staticmethod
+    def _to_sql_timestamp(d: date) -> datetime:
+        """Convierte date a datetime(00:00:00) compatible también con el driver ODBC legacy de Windows."""
+        return datetime(d.year, d.month, d.day, 0, 0, 0)
 
     @staticmethod
     def _normalize_entidad_filter(entidad_filter: str | None) -> str:
@@ -469,7 +475,7 @@ class DghSqlGlosasProvider:
         d_desde, d_hasta, hasta_excl = self._resolve_date_params(fecha_desde, fecha_hasta)
 
         sql = DGH_GLOSAS_BASE_SQL
-        params: list[Any] = [d_desde, hasta_excl]
+        params: list[Any] = [self._to_sql_timestamp(d_desde), self._to_sql_timestamp(hasta_excl)]
 
         entidad_clean = self._normalize_entidad_filter(entidad_filter)
         if entidad_clean:
@@ -535,7 +541,7 @@ class DghSqlGlosasProvider:
         d_desde, d_hasta, hasta_excl = self._resolve_date_params(fecha_desde, fecha_hasta)
         entidad_clean = self._normalize_entidad_filter(entidad_filter)
         has_entidad = bool(entidad_clean)
-        params: list[Any] = [d_desde, hasta_excl]
+        params: list[Any] = [self._to_sql_timestamp(d_desde), self._to_sql_timestamp(hasta_excl)]
         if has_entidad:
             params.append(f"%{entidad_clean}%")
 

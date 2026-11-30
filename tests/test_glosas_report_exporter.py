@@ -172,6 +172,27 @@ class TestExternalGlosasReportService:
         assert "SQL no disponible" in report.source_note
         assert report.total_glosas > 0
 
+    def test_dgh_schema_fallback_does_not_raise_keyerror_usuario_auditor(self):
+        schema = ExternalTableSchema(
+            database_name="DGEMPRES91",
+            table_name="CRNRECOBJC",
+            column_mapping=dict(DGH_GLOSAS_COLUMN_MAPPING),
+        )
+        assert schema.column_mapping["usuario_auditor"] == "usuario_auditor"
+
+        def _failing_provider(d, h, e):
+            raise RuntimeError("HYC00 simulated SQL failure")
+
+        service = ExternalGlosasReportService(schema=schema, custom_query_fn=_failing_provider)
+        report = service.fetch_report(
+            periodicity="MENSUAL",
+            fecha_desde="2026-11-01",
+            fecha_hasta="2026-11-30",
+        )
+        assert report.is_preview_data is True
+        assert report.total_glosas > 0
+        assert "HYC00 simulated SQL failure" in report.source_note
+
     def test_dgh_sql_provider_query_and_mapping(self):
         fake_cursor = MagicMock()
         fake_cursor.description = [
@@ -241,8 +262,8 @@ class TestExternalGlosasReportService:
             assert "WITH (NOLOCK)" in executed_sql
             assert "rec.CROFECOBJ >= ?" in executed_sql
             assert "rec.CROFECOBJ < ?" in executed_sql
-            assert executed_params[0] == date(2026, 10, 1)
-            assert executed_params[1] == date(2026, 11, 1)  # inclusive hasta + 1 dia
+            assert executed_params[0] == datetime(2026, 10, 1, 0, 0)
+            assert executed_params[1] == datetime(2026, 11, 1, 0, 0)  # inclusive hasta + 1 dia
             assert executed_params[2] == "%SAVIA%"
             fake_conn.close.assert_called_once()
 
@@ -287,7 +308,7 @@ class TestExternalGlosasReportService:
                 sql_txt, sql_params = call[0]
                 assert "rec.CROFECOBJ >= ?" in sql_txt
                 assert "rec.CROFECOBJ < ?" in sql_txt
-                assert sql_params == [date(2026, 10, 1), date(2026, 11, 1)]
+                assert sql_params == [datetime(2026, 10, 1, 0, 0), datetime(2026, 11, 1, 0, 0)]
             fake_conn.close.assert_called_once()
 
         assert bd["por_servicio"][0]["servicio_glosado"] == "HABITACION BIPERSONAL"

@@ -143,6 +143,13 @@ class ExternalTableSchema:
     table_name: str = "TABLA_GLOSAS"
     column_mapping: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_COLUMN_MAPPING))
 
+    def __post_init__(self) -> None:
+        merged = dict(DEFAULT_COLUMN_MAPPING)
+        for logical_key, physical_col in (self.column_mapping or {}).items():
+            if physical_col:
+                merged[logical_key] = str(physical_col).strip()
+        self.column_mapping = merged
+
     def configure(
         self,
         database_name: str,
@@ -681,6 +688,7 @@ class ExternalGlosasReportService:
             ("COOSALUD", "GL-1008", "FC000048166", "DE0102", "Devolucion por inconsistencia en RIPS", "PENDIENTE", 1650000.0, 380000.0),
         ]
 
+        col = self.schema.column_mapping
         records: list[dict[str, Any]] = []
         total = len(samples)
         for idx, (eps, id_g, fact, cod, conc, est, v_fac, v_glo) in enumerate(samples):
@@ -688,16 +696,16 @@ class ExternalGlosasReportService:
             rec_date = min(d_start + timedelta(days=offset_days), d_end)
             records.append(
                 {
-                    self.schema.column_mapping["id_glosa"]: id_g,
-                    self.schema.column_mapping["fecha_glosa"]: rec_date.isoformat(),
-                    self.schema.column_mapping["numero_factura"]: fact,
-                    self.schema.column_mapping["entidad_eps"]: eps,
-                    self.schema.column_mapping["codigo_glosa"]: cod,
-                    self.schema.column_mapping["concepto_glosa"]: conc,
-                    self.schema.column_mapping["estado_glosa"]: est,
-                    self.schema.column_mapping["usuario_auditor"]: "AUDITORIA_SISTEMA",
-                    self.schema.column_mapping["valor_facturado"]: v_fac,
-                    self.schema.column_mapping["valor_glosado"]: v_glo,
+                    col.get("id_glosa", "id_glosa"): id_g,
+                    col.get("fecha_glosa", "fecha_glosa"): rec_date.isoformat(),
+                    col.get("numero_factura", "numero_factura"): fact,
+                    col.get("entidad_eps", "entidad_eps"): eps,
+                    col.get("codigo_glosa", "codigo_glosa"): cod,
+                    col.get("concepto_glosa", "concepto_glosa"): conc,
+                    col.get("estado_glosa", "estado_glosa"): est,
+                    col.get("usuario_auditor", "usuario_auditor"): "AUDITORIA_SISTEMA",
+                    col.get("valor_facturado", "valor_facturado"): v_fac,
+                    col.get("valor_glosado", "valor_glosado"): v_glo,
                 }
             )
         return records

@@ -311,7 +311,7 @@ Click en el número de versión en la esquina inferior izquierda del dashboard.
 ### `app/config/settings.py`
 ```python
 # Versión de la aplicación
-APP_VERSION = "0.12.0"
+APP_VERSION = "0.12.1"
 
 # Rutas de red
 NETWORK_PATHS = {
