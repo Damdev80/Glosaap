@@ -31,45 +31,183 @@ except ImportError:  # pragma: no cover
 
 DGH_SQL_SERVICE_KEY = "dgh_sql"
 
+MOTIVO_GENERAL_LABELS: dict[str, str] = {
+    "AU": "AUTORIZACIONES",
+    "TA": "TARIFAS",
+    "SO": "SOPORTES",
+    "CO": "COBERTURA",
+    "CL": "CALIDAD",
+    "FA": "FACTURACIÓN",
+}
+
 DGH_GLOSAS_COLUMN_MAPPING: dict[str, str] = {
     "id_glosa": "NumeroGlosaInterno",
+    "referencia_glosa_eps": "ReferenciaGlosaEPS",
     "fecha_glosa": "FechaGlosa",
+    "fecha_factura": "FechaFactura",
+    "fecha_servicio": "FechaServicio",
+    "fecha_registro_glosa": "FechaRegistroGlosa",
+    "dias_factura_glosa": "DiasEntreFacturaYGlosa",
     "numero_factura": "NumeroFactura",
+    "nit_entidad": "NitEntidad",
     "entidad_eps": "Entidad",
+    "plan_beneficios": "PlanBeneficios",
     "codigo_glosa": "CodigoMotivoGlosa",
     "concepto_glosa": "ConceptoGlosa",
     "valor_facturado": "ValorFacturado",
     "valor_glosado": "ValorGlosado",
     "estado_glosa": "EstadoGlosa",
+    "codigo_servicio": "CodigoServicio",
+    "tipo_servicio": "TipoServicio",
     "servicio_glosado": "ServicioGlosado",
+    "codigo_cum": "CodigoCUM",
+    "codigo_ium": "CodigoIUM",
+    "codigo_centro_costo": "CodigoCentroCosto",
     "centro_costo": "NombreCentroCosto",
     "observacion_general": "ObservacionGeneral",
 }
 
-DGH_GLOSAS_BASE_SQL = """
+_SQL_ENTIDAD_TRAIL_JOINS = (
+    "LEFT JOIN  GENDETCON gde WITH (NOLOCK)   ON gde.OID = cxc.GENDETCON\n"
+    "LEFT JOIN  GENCONTRA gco WITH (NOLOCK)   ON gco.OID = gde.GENCONTRA1\n"
+    "LEFT JOIN  GENTERCER ter WITH (NOLOCK)   ON ter.OID = COALESCE(cxc.GENTERCER, gco.GENTERCER1)\n"
+)
+
+_SQL_ENTIDAD_FULL_JOINS = (
+    "INNER JOIN CRNCXC cxc WITH (NOLOCK)      ON cxc.OID = rec.CRNCXC\n"
+    + _SQL_ENTIDAD_TRAIL_JOINS
+)
+
+_SQL_NIT_EXPR = "LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, '')))"
+
+_SQL_ENTIDAD_NOMBRE_EXPR = (
+    "LTRIM(RTRIM(COALESCE("
+    "NULLIF(LTRIM(RTRIM(ter.TERNOMCOM)), ''), "
+    "NULLIF(LTRIM(RTRIM(ter.TERPRINOM)), ''), "
+    "gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD')))"
+)
+
+_SQL_PLAN_EXPR = (
+    "LTRIM(RTRIM(COALESCE("
+    "NULLIF(LTRIM(RTRIM(gde.GDENOMBRE)), ''), "
+    "NULLIF(LTRIM(RTRIM(gco.GECNOMENT)), ''), 'SIN PLAN')))"
+)
+
+_SQL_SERVICIO_JOINS = (
+    "LEFT JOIN  SLNSERPRO ser WITH (NOLOCK)   ON ser.OID = det.SLNSERPRO\n"
+    "LEFT JOIN  SLNPROHOJ ph WITH (NOLOCK)    ON ph.OID = ser.OID\n"
+    "LEFT JOIN  INNPRODUC pr WITH (NOLOCK)    ON pr.OID = ph.INNPRODUC1\n"
+    "LEFT JOIN  INNCUMRDA cum WITH (NOLOCK)   ON cum.OID = pr.INPCUMRDA\n"
+    "LEFT JOIN  INNIUMRDA ium WITH (NOLOCK)   ON ium.OID = pr.INPIUMRDA\n"
+    "LEFT JOIN  SLNSERHOJ sh WITH (NOLOCK)    ON sh.OID = ser.OID\n"
+    "LEFT JOIN  GENSERIPS g WITH (NOLOCK)     ON g.OID = COALESCE(sh.GENSERIPS1, ser.GENSERIPS2)\n"
+    "LEFT JOIN  GENCONFAC cf WITH (NOLOCK)    ON cf.OID = COALESCE(ph.GENCONFAC, pr.GENCONFAC, g.GENCONFAC1)\n"
+)
+
+_SQL_IS_MEDICAMENTO_COND = (
+    "(pr.OID IS NOT NULL AND ("
+    "pr.IPRTIPPRO = 2 "
+    "OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%MEDICAMENTO%' "
+    "OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%OXIGENO%' "
+    "OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%NUTRICION%'))"
+)
+
+_SQL_TIPO_SERVICIO_EXPR = (
+    "CASE\n"
+    f"        WHEN {_SQL_IS_MEDICAMENTO_COND} THEN 'Medicamento'\n"
+    "        WHEN pr.OID IS NOT NULL\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%INSUMO%'\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%MATERIAL%'\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%PROTESIS%'\n"
+    "          OR g.SIPCLASER = 6 THEN 'Insumo'\n"
+    "        WHEN sh.HPNESTANC1 IS NOT NULL\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%ESTANCIA%' THEN 'Estancia'\n"
+    "        WHEN UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%CONSULTA%'\n"
+    "          OR ser.SERTIPRIP = 1 THEN 'Consulta'\n"
+    "        WHEN UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%PROCEDIMIENTO%'\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%LABORATORIO%'\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%IMAGENOLOG%'\n"
+    "          OR UPPER(ISNULL(cf.GCFNOMBRE, '')) LIKE '%CX NO INCLUIDA%'\n"
+    "          OR g.SIPTIPSER IN (2, 3)\n"
+    "          OR ser.SERTIPRIP = 2 THEN 'Procedimiento'\n"
+    "        ELSE 'Servicio'\n"
+    "    END"
+)
+
+_SQL_CODIGO_SERVICIO_EXPR = (
+    "COALESCE("
+    "NULLIF(LTRIM(RTRIM(g.SIPCODCUP)), ''), "
+    "NULLIF(LTRIM(RTRIM(g.SIPCODIGO)), ''), "
+    "NULLIF(LTRIM(RTRIM(pr.IPRCODIGO)), ''), "
+    "NULLIF(LTRIM(RTRIM(pr.IPRCODALT)), ''), '')"
+)
+
+_SQL_CUM_EXPR = (
+    f"CASE WHEN {_SQL_IS_MEDICAMENTO_COND} "
+    "THEN COALESCE(NULLIF(LTRIM(RTRIM(cum.IRPCODIGO)), ''), NULLIF(LTRIM(RTRIM(pr.IPRCUM)), ''), '') "
+    "ELSE '' END"
+)
+
+_SQL_IUM_EXPR = (
+    f"CASE WHEN {_SQL_IS_MEDICAMENTO_COND} THEN COALESCE("
+    "NULLIF(LTRIM(RTRIM(ium.IRPCODIGO)), ''), "
+    "CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(pr.IPRIUMPRNIV, ''))), '') IS NOT NULL "
+    "AND LTRIM(RTRIM(ISNULL(pr.IPRIUMPRNIV, ''))) <> '0' "
+    "THEN LTRIM(RTRIM(pr.IPRIUMPRNIV)) + LTRIM(RTRIM(ISNULL(pr.IPRIUMSGNIV, ''))) "
+    "+ LTRIM(RTRIM(ISNULL(pr.IPRIUMTRNIV, ''))) ELSE '' END) "
+    "ELSE '' END"
+)
+
+_SQL_MOTIVO_CODE_EXPR = (
+    "CASE\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'AU%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '4%' THEN 'AU'\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'TA%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '2%' THEN 'TA'\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'SO%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '3%' THEN 'SO'\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'CO%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '5%' THEN 'CO'\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'CL%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '6%' THEN 'CL'\n"
+    "        WHEN UPPER(LTRIM(RTRIM(ISNULL(con.CCOCODIGO, '')))) LIKE 'FA%' "
+    "OR LTRIM(RTRIM(ISNULL(con.CCOCODIGO, ''))) LIKE '1%' THEN 'FA'\n"
+    "        ELSE 'OT'\n"
+    "    END"
+)
+
+DGH_GLOSAS_BASE_SQL = f"""
 SELECT
     doc.CDCONSEC            AS NumeroGlosaInterno,
-    rec.CROFECOBJ           AS FechaGlosa,
+    rec.CROREFERE           AS ReferenciaGlosaEPS,
     cxc.CXCDOCUME           AS NumeroFactura,
-    COALESCE(gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD') AS Entidad,
+    cxc.CXCDOCFECHA         AS FechaFactura,
+    ser.SERFECSER           AS FechaServicio,
+    rec.CROFECOBJ           AS FechaGlosa,
+    doc.CDFECCRE            AS FechaRegistroGlosa,
+    DATEDIFF(DAY, cxc.CXCDOCFECHA, rec.CROFECOBJ) AS DiasEntreFacturaYGlosa,
+    {_SQL_NIT_EXPR}         AS NitEntidad,
+    {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
+    {_SQL_PLAN_EXPR}        AS PlanBeneficios,
     con.CCOCODIGO           AS CodigoMotivoGlosa,
     con.CCONOMBRE           AS MotivoGlosa,
     det.CRDOBSERV           AS ObservacionDetalle,
     rec.CROOBSERV           AS ObservacionGeneral,
     cxc.CRNVALOR            AS ValorFacturado,
     det.CROVALOBJ           AS ValorGlosado,
+    {_SQL_CODIGO_SERVICIO_EXPR} AS CodigoServicio,
+    {_SQL_TIPO_SERVICIO_EXPR}   AS TipoServicio,
     ser.SERDESSER           AS ServicioGlosado,
+    {_SQL_CUM_EXPR}         AS CodigoCUM,
+    {_SQL_IUM_EXPR}         AS CodigoIUM,
+    cc.CCCODIGO             AS CodigoCentroCosto,
     cc.CCNOMBRE             AS NombreCentroCosto,
     'CONFIRMADA'            AS EstadoGlosa
 FROM CRNRECOBJC rec WITH (NOLOCK)
 INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID
 INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID
 INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ
-INNER JOIN CRNCXC cxc WITH (NOLOCK)      ON cxc.OID = rec.CRNCXC
-LEFT JOIN  GENDETCON gde WITH (NOLOCK)   ON gde.OID = cxc.GENDETCON
-LEFT JOIN  GENCONTRA gco WITH (NOLOCK)   ON gco.OID = gde.GENCONTRA1
-LEFT JOIN  SLNSERPRO ser WITH (NOLOCK)   ON ser.OID = det.SLNSERPRO
-LEFT JOIN  CTNCENCOS cc WITH (NOLOCK)    ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)
+{_SQL_ENTIDAD_FULL_JOINS}{_SQL_SERVICIO_JOINS}LEFT JOIN  CTNCENCOS cc WITH (NOLOCK)    ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)
 WHERE doc.CDTIPDOC = 1
   AND rec.CROESTADO = 1
   AND con.CCOTIPCON = 0
@@ -108,8 +246,18 @@ def _clean_text(value: Any) -> str:
     return " ".join(str(value).replace("\r", " ").replace("\n", " ").split())
 
 
+def _clean_med_code(value: Any) -> str:
+    """Limpia códigos CUM/IUM y descarta marcadores vacíos o de relleno ('0', '1', 'N/A')."""
+    txt = _clean_text(value)
+    if txt.upper() in ("", "0", "00", "000", "1", "N/A", "NA", "NINGUNO"):
+        return ""
+    return txt
+
+
 class DghSqlGlosasProvider:
     """Proveedor SQL Server de solo lectura para consultar glosas por rango de fechas."""
+
+    supports_entity_grouping = True
 
     def __init__(
         self,
@@ -345,31 +493,49 @@ class DghSqlGlosasProvider:
         return entidad_clean
 
     @staticmethod
-    def _build_servicios_sql(has_entidad: bool) -> str:
-        """Construye la consulta SQL de glosas agrupadas por servicio (SLNSERPRO)."""
-        entidad_join = (
-            "INNER JOIN CRNCXC cxc WITH (NOLOCK)     ON cxc.OID = rec.CRNCXC\n"
-            "LEFT JOIN  GENDETCON gde WITH (NOLOCK)  ON gde.OID = cxc.GENDETCON\n"
-            "LEFT JOIN  GENCONTRA gco WITH (NOLOCK)  ON gco.OID = gde.GENCONTRA1\n"
-            if has_entidad
-            else ""
+    def _build_entity_filter_sql(
+        entidad_clean: str,
+        group_by_entity: str = "entidad",
+    ) -> tuple[str, list[Any]]:
+        """Construye cláusula WHERE y parámetros para filtrar por NIT/Entidad o Plan de Beneficios."""
+        if not entidad_clean:
+            return "", []
+        if entidad_clean.upper().startswith("NIT:"):
+            nit_val = entidad_clean[4:].strip()
+            return f"  AND {_SQL_NIT_EXPR} = ?\n", [nit_val]
+        mode = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
+        if mode == "plan":
+            return f"  AND {_SQL_PLAN_EXPR} LIKE ?\n", [f"%{entidad_clean}%"]
+        like_val = f"%{entidad_clean}%"
+        return (
+            f"  AND ({_SQL_NIT_EXPR} LIKE ? OR {_SQL_ENTIDAD_NOMBRE_EXPR} LIKE ? OR {_SQL_PLAN_EXPR} LIKE ?)\n",
+            [like_val, like_val, like_val],
         )
-        entidad_where = (
-            "  AND COALESCE(gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD') LIKE ?\n"
-            if has_entidad
-            else ""
-        )
+
+    @classmethod
+    def _build_servicios_sql(
+        cls,
+        entidad_clean: str = "",
+        group_by_entity: str = "entidad",
+    ) -> str:
+        """Construye la consulta SQL de glosas por servicio con código, categoría y CUM/IUM."""
+        entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
+        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
-            "    ISNULL(ser.SERDESSER, 'SIN SERVICIO ASOCIADO') AS ServicioGlosado,\n"
-            "    COUNT(det.OID)                                 AS CantidadGlosas,\n"
-            "    COUNT(DISTINCT rec.CRNCXC)                     AS FacturasAfectadas,\n"
-            "    SUM(det.CROVALOBJ)                             AS TotalValorGlosado\n"
+            f"    {_SQL_CODIGO_SERVICIO_EXPR}                        AS CodigoServicio,\n"
+            "    ISNULL(ser.SERDESSER, 'SIN SERVICIO ASOCIADO')     AS ServicioGlosado,\n"
+            f"    {_SQL_TIPO_SERVICIO_EXPR}                          AS TipoServicio,\n"
+            f"    {_SQL_CUM_EXPR}                                    AS CodigoCUM,\n"
+            f"    {_SQL_IUM_EXPR}                                    AS CodigoIUM,\n"
+            "    COUNT(det.OID)                                     AS CantidadGlosas,\n"
+            "    COUNT(DISTINCT rec.CRNCXC)                         AS FacturasAfectadas,\n"
+            "    SUM(det.CROVALOBJ)                                 AS TotalValorGlosado\n"
             "FROM CRNRECOBJC rec WITH (NOLOCK)\n"
             "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
             "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
-            "LEFT JOIN  SLNSERPRO ser WITH (NOLOCK)   ON ser.OID = det.SLNSERPRO\n"
+            f"{_SQL_SERVICIO_JOINS}"
             f"{entidad_join}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
@@ -377,24 +543,24 @@ class DghSqlGlosasProvider:
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
-            "GROUP BY ISNULL(ser.SERDESSER, 'SIN SERVICIO ASOCIADO')\n"
+            "GROUP BY\n"
+            f"    {_SQL_CODIGO_SERVICIO_EXPR},\n"
+            "    ISNULL(ser.SERDESSER, 'SIN SERVICIO ASOCIADO'),\n"
+            f"    {_SQL_TIPO_SERVICIO_EXPR},\n"
+            f"    {_SQL_CUM_EXPR},\n"
+            f"    {_SQL_IUM_EXPR}\n"
             "ORDER BY TotalValorGlosado DESC"
         )
 
-    @staticmethod
-    def _build_facturadores_sql(has_entidad: bool) -> str:
+    @classmethod
+    def _build_facturadores_sql(
+        cls,
+        entidad_clean: str = "",
+        group_by_entity: str = "entidad",
+    ) -> str:
         """Construye la consulta SQL de glosas agrupadas por usuario facturador (SLNFACTUR)."""
-        entidad_join = (
-            "LEFT JOIN  GENDETCON gde WITH (NOLOCK)  ON gde.OID = cxc.GENDETCON\n"
-            "LEFT JOIN  GENCONTRA gco WITH (NOLOCK)  ON gco.OID = gde.GENCONTRA1\n"
-            if has_entidad
-            else ""
-        )
-        entidad_where = (
-            "  AND COALESCE(gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD') LIKE ?\n"
-            if has_entidad
-            else ""
-        )
+        entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
+        entidad_join = _SQL_ENTIDAD_TRAIL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             "    ISNULL(usu.USUNOMBRE, 'SIN USUARIO') AS UsuarioFacturador,\n"
@@ -420,21 +586,15 @@ class DghSqlGlosasProvider:
             "ORDER BY TotalValorGlosado DESC"
         )
 
-    @staticmethod
-    def _build_conceptos_sql(has_entidad: bool) -> str:
+    @classmethod
+    def _build_conceptos_sql(
+        cls,
+        entidad_clean: str = "",
+        group_by_entity: str = "entidad",
+    ) -> str:
         """Construye la consulta SQL de conceptos de objeción con clase (CRNCONOBJ)."""
-        entidad_join = (
-            "INNER JOIN CRNCXC cxc WITH (NOLOCK)     ON cxc.OID = rec.CRNCXC\n"
-            "LEFT JOIN  GENDETCON gde WITH (NOLOCK)  ON gde.OID = cxc.GENDETCON\n"
-            "LEFT JOIN  GENCONTRA gco WITH (NOLOCK)  ON gco.OID = gde.GENCONTRA1\n"
-            if has_entidad
-            else ""
-        )
-        entidad_where = (
-            "  AND COALESCE(gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD') LIKE ?\n"
-            if has_entidad
-            else ""
-        )
+        entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
+        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             "    con.CCOCODIGO AS CodigoConcepto,\n"
@@ -462,11 +622,77 @@ class DghSqlGlosasProvider:
             "ORDER BY TotalValorGlosado DESC"
         )
 
+    @classmethod
+    def _build_centros_costo_sql(
+        cls,
+        entidad_clean: str = "",
+        group_by_entity: str = "entidad",
+    ) -> str:
+        """Construye la consulta SQL de glosas agrupadas por centro de costos (CTNCENCOS)."""
+        entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
+        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
+        return (
+            "SELECT\n"
+            "    ISNULL(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C')                AS CodigoCentroCosto,\n"
+            "    ISNULL(NULLIF(LTRIM(RTRIM(cc.CCNOMBRE)), ''), 'SIN CENTRO DE COSTO') AS NombreCentroCosto,\n"
+            "    COUNT(det.OID)                                                       AS CantidadGlosas,\n"
+            "    COUNT(DISTINCT rec.CRNCXC)                                           AS FacturasAfectadas,\n"
+            "    SUM(det.CROVALOBJ)                                                   AS TotalValorGlosado\n"
+            "FROM CRNRECOBJC rec WITH (NOLOCK)\n"
+            "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
+            "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
+            "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
+            "LEFT JOIN  SLNSERPRO ser WITH (NOLOCK)   ON ser.OID = det.SLNSERPRO\n"
+            "LEFT JOIN  CTNCENCOS cc WITH (NOLOCK)    ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)\n"
+            f"{entidad_join}"
+            "WHERE doc.CDTIPDOC = 1\n"
+            "  AND rec.CROESTADO = 1\n"
+            "  AND con.CCOTIPCON = 0\n"
+            "  AND rec.CROFECOBJ >= ?\n"
+            "  AND rec.CROFECOBJ < ?\n"
+            f"{entidad_where}"
+            "GROUP BY\n"
+            "    ISNULL(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C'),\n"
+            "    ISNULL(NULLIF(LTRIM(RTRIM(cc.CCNOMBRE)), ''), 'SIN CENTRO DE COSTO')\n"
+            "ORDER BY TotalValorGlosado DESC"
+        )
+
+    @classmethod
+    def _build_top_motivos_sql(
+        cls,
+        entidad_clean: str = "",
+        group_by_entity: str = "entidad",
+    ) -> str:
+        """Construye la consulta SQL de motivos generales (AU, TA, SO, CO, CL, FA)."""
+        entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
+        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
+        return (
+            "SELECT\n"
+            f"    {_SQL_MOTIVO_CODE_EXPR} AS CodigoMotivo,\n"
+            "    COUNT(det.OID)          AS CantidadGlosas,\n"
+            "    COUNT(DISTINCT rec.CRNCXC) AS FacturasAfectadas,\n"
+            "    SUM(det.CROVALOBJ)      AS TotalValorGlosado\n"
+            "FROM CRNRECOBJC rec WITH (NOLOCK)\n"
+            "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
+            "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
+            "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
+            f"{entidad_join}"
+            "WHERE doc.CDTIPDOC = 1\n"
+            "  AND rec.CROESTADO = 1\n"
+            "  AND con.CCOTIPCON = 0\n"
+            "  AND rec.CROFECOBJ >= ?\n"
+            "  AND rec.CROFECOBJ < ?\n"
+            f"{entidad_where}"
+            f"GROUP BY {_SQL_MOTIVO_CODE_EXPR}\n"
+            "ORDER BY TotalValorGlosado DESC"
+        )
+
     def fetch_records(
         self,
         fecha_desde: str,
         fecha_hasta: str,
         entidad_filter: str | None = None,
+        group_by_entity: str = "entidad",
     ) -> list[dict[str, Any]]:
         """Consulta las glosas en SQL Server filtrando por rango inclusivo de fechas."""
         if pyodbc is None:
@@ -478,9 +704,10 @@ class DghSqlGlosasProvider:
         params: list[Any] = [self._to_sql_timestamp(d_desde), self._to_sql_timestamp(hasta_excl)]
 
         entidad_clean = self._normalize_entidad_filter(entidad_filter)
-        if entidad_clean:
-            sql += "  AND COALESCE(gco.GECNOMENT, gde.GDENOMBRE, 'SIN ENTIDAD') LIKE ?\n"
-            params.append(f"%{entidad_clean}%")
+        ent_where, ent_params = self._build_entity_filter_sql(entidad_clean, group_by_entity)
+        if ent_where:
+            sql += ent_where
+            params.extend(ent_params)
 
         sql += "ORDER BY rec.CROFECOBJ DESC"
 
@@ -502,18 +729,38 @@ class DghSqlGlosasProvider:
                 else:
                     concepto = obs_det or motivo or obs_gen
 
+                tipo_srv = _clean_text(row[col_idx["TipoServicio"]]) if "TipoServicio" in col_idx else "Servicio"
+                cum_val = _clean_med_code(row[col_idx["CodigoCUM"]]) if "CodigoCUM" in col_idx else ""
+                ium_val = _clean_med_code(row[col_idx["CodigoIUM"]]) if "CodigoIUM" in col_idx else ""
+                if tipo_srv != "Medicamento":
+                    cum_val = ""
+                    ium_val = ""
+
+                dias_val = row[col_idx["DiasEntreFacturaYGlosa"]] if "DiasEntreFacturaYGlosa" in col_idx else None
                 records.append(
                     {
                         "NumeroGlosaInterno": row[col_idx["NumeroGlosaInterno"]],
+                        "ReferenciaGlosaEPS": _clean_text(row[col_idx["ReferenciaGlosaEPS"]]) if "ReferenciaGlosaEPS" in col_idx else "",
+                        "FechaFactura": row[col_idx["FechaFactura"]] if "FechaFactura" in col_idx else None,
+                        "FechaServicio": row[col_idx["FechaServicio"]] if "FechaServicio" in col_idx else None,
                         "FechaGlosa": row[col_idx["FechaGlosa"]],
+                        "FechaRegistroGlosa": row[col_idx["FechaRegistroGlosa"]] if "FechaRegistroGlosa" in col_idx else None,
+                        "DiasEntreFacturaYGlosa": int(dias_val) if dias_val is not None else None,
                         "NumeroFactura": row[col_idx["NumeroFactura"]],
+                        "NitEntidad": _clean_text(row[col_idx["NitEntidad"]]) if "NitEntidad" in col_idx else "",
                         "Entidad": _clean_text(row[col_idx["Entidad"]]) or "SIN ENTIDAD",
+                        "PlanBeneficios": _clean_text(row[col_idx["PlanBeneficios"]]) if "PlanBeneficios" in col_idx else "",
                         "CodigoMotivoGlosa": _clean_text(row[col_idx["CodigoMotivoGlosa"]]),
                         "ConceptoGlosa": concepto,
                         "ObservacionGeneral": obs_gen,
                         "ValorFacturado": row[col_idx["ValorFacturado"]],
                         "ValorGlosado": row[col_idx["ValorGlosado"]],
+                        "CodigoServicio": _clean_text(row[col_idx["CodigoServicio"]]) if "CodigoServicio" in col_idx else "",
+                        "TipoServicio": tipo_srv or "Servicio",
                         "ServicioGlosado": _clean_text(row[col_idx["ServicioGlosado"]]),
+                        "CodigoCUM": cum_val,
+                        "CodigoIUM": ium_val,
+                        "CodigoCentroCosto": _clean_text(row[col_idx["CodigoCentroCosto"]]) if "CodigoCentroCosto" in col_idx else "",
                         "NombreCentroCosto": _clean_text(row[col_idx["NombreCentroCosto"]]),
                         "EstadoGlosa": _clean_text(row[col_idx["EstadoGlosa"]]) or "CONFIRMADA",
                     }
@@ -533,37 +780,44 @@ class DghSqlGlosasProvider:
         fecha_desde: str,
         fecha_hasta: str,
         entidad_filter: str | None = None,
+        group_by_entity: str = "entidad",
     ) -> dict[str, list[dict[str, Any]]]:
-        """Ejecuta las 3 consultas independientes (servicios, facturadores y conceptos)."""
+        """Ejecuta las 5 consultas independientes (servicios, facturadores, conceptos, centros de costo y motivos)."""
         if pyodbc is None:
             raise RuntimeError("El paquete pyodbc no esta instalado.")
 
         d_desde, d_hasta, hasta_excl = self._resolve_date_params(fecha_desde, fecha_hasta)
         entidad_clean = self._normalize_entidad_filter(entidad_filter)
-        has_entidad = bool(entidad_clean)
-        params: list[Any] = [self._to_sql_timestamp(d_desde), self._to_sql_timestamp(hasta_excl)]
-        if has_entidad:
-            params.append(f"%{entidad_clean}%")
+        _, ent_params = self._build_entity_filter_sql(entidad_clean, group_by_entity)
+        params: list[Any] = [self._to_sql_timestamp(d_desde), self._to_sql_timestamp(hasta_excl), *ent_params]
 
         conn_str = self.build_connection_string()
         conn = pyodbc.connect(conn_str, timeout=min(self.timeout, 10))
         try:
             cur = conn.cursor()
 
-            # 1. Glosas por servicio
-            cur.execute(self._build_servicios_sql(has_entidad), params)
-            por_servicio = [
-                {
-                    "servicio_glosado": _clean_text(r[0]) or "SIN SERVICIO ASOCIADO",
-                    "cantidad_glosas": int(r[1] or 0),
-                    "facturas_afectadas": int(r[2] or 0),
-                    "total_valor_glosado": r[3] or 0,
-                }
-                for r in cur.fetchall()
-            ]
+            # 1. Glosas por servicio (con código, clasificación y CUM/IUM)
+            cur.execute(self._build_servicios_sql(entidad_clean, group_by_entity), params)
+            por_servicio = []
+            for r in cur.fetchall():
+                tipo_srv = _clean_text(r[2]) or "Servicio"
+                cum_val = _clean_med_code(r[3]) if tipo_srv == "Medicamento" else ""
+                ium_val = _clean_med_code(r[4]) if tipo_srv == "Medicamento" else ""
+                por_servicio.append(
+                    {
+                        "codigo_servicio": _clean_text(r[0]),
+                        "servicio_glosado": _clean_text(r[1]) or "SIN SERVICIO ASOCIADO",
+                        "tipo_servicio": tipo_srv,
+                        "codigo_cum": cum_val,
+                        "codigo_ium": ium_val,
+                        "cantidad_glosas": int(r[5] or 0),
+                        "facturas_afectadas": int(r[6] or 0),
+                        "total_valor_glosado": r[7] or 0,
+                    }
+                )
 
             # 2. Glosas por facturador
-            cur.execute(self._build_facturadores_sql(has_entidad), params)
+            cur.execute(self._build_facturadores_sql(entidad_clean, group_by_entity), params)
             por_facturador = [
                 {
                     "usuario_facturador": _clean_text(r[0]) or "SIN USUARIO",
@@ -576,7 +830,7 @@ class DghSqlGlosasProvider:
             ]
 
             # 3. Top conceptos de objeción
-            cur.execute(self._build_conceptos_sql(has_entidad), params)
+            cur.execute(self._build_conceptos_sql(entidad_clean, group_by_entity), params)
             top_conceptos = [
                 {
                     "codigo_concepto": _clean_text(r[0]),
@@ -589,18 +843,50 @@ class DghSqlGlosasProvider:
                 for r in cur.fetchall()
             ]
 
+            # 4. Glosas por centro de costos
+            cur.execute(self._build_centros_costo_sql(entidad_clean, group_by_entity), params)
+            por_centro_costo = [
+                {
+                    "codigo_centro_costo": _clean_text(r[0]) or "S/C",
+                    "nombre_centro_costo": _clean_text(r[1]) or "SIN CENTRO DE COSTO",
+                    "cantidad_glosas": int(r[2] or 0),
+                    "facturas_afectadas": int(r[3] or 0),
+                    "total_valor_glosado": r[4] or 0,
+                }
+                for r in cur.fetchall()
+            ]
+
+            # 5. Top motivos generales
+            cur.execute(self._build_top_motivos_sql(entidad_clean, group_by_entity), params)
+            top_motivos = []
+            for r in cur.fetchall():
+                cod_m = (_clean_text(r[0]) or "OT").upper()
+                top_motivos.append(
+                    {
+                        "codigo_motivo": cod_m,
+                        "motivo_general": MOTIVO_GENERAL_LABELS.get(cod_m, "OTROS"),
+                        "cantidad_glosas": int(r[1] or 0),
+                        "facturas_afectadas": int(r[2] or 0),
+                        "total_valor_glosado": r[3] or 0,
+                    }
+                )
+
             logger.info(
-                "DGH SQL desgloses %s..%s -> servicios=%s facturadores=%s conceptos=%s",
+                "DGH SQL desgloses %s..%s -> servicios=%s facturadores=%s conceptos=%s cc=%s motivos=%s",
                 d_desde.isoformat(),
                 d_hasta.isoformat(),
                 len(por_servicio),
                 len(por_facturador),
                 len(top_conceptos),
+                len(por_centro_costo),
+                len(top_motivos),
             )
             return {
                 "por_servicio": por_servicio,
                 "por_facturador": por_facturador,
                 "top_conceptos": top_conceptos,
+                "por_centro_costo": por_centro_costo,
+                "top_motivos": top_motivos,
             }
         finally:
             conn.close()
@@ -610,10 +896,12 @@ class DghSqlGlosasProvider:
         fecha_desde: str,
         fecha_hasta: str,
         entidad_filter: str | None = None,
+        group_by_entity: str = "entidad",
     ) -> list[dict[str, Any]]:
         """Permite registrar la instancia directamente en ExternalGlosasReportService."""
         return self.fetch_records(
             fecha_desde=fecha_desde,
             fecha_hasta=fecha_hasta,
             entidad_filter=entidad_filter,
+            group_by_entity=group_by_entity,
         )

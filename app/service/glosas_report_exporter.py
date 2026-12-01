@@ -46,19 +46,87 @@ VALID_PERIODICITIES = tuple(PERIOD_LABELS.keys())
 
 DEFAULT_COLUMN_MAPPING: dict[str, str] = {
     "id_glosa": "id_glosa",
+    "referencia_glosa_eps": "referencia_glosa_eps",
     "fecha_glosa": "fecha_glosa",
+    "fecha_factura": "fecha_factura",
+    "fecha_servicio": "fecha_servicio",
+    "fecha_registro_glosa": "fecha_registro_glosa",
+    "dias_factura_glosa": "dias_factura_glosa",
     "numero_factura": "numero_factura",
+    "nit_entidad": "nit_entidad",
     "entidad_eps": "entidad_eps",
+    "plan_beneficios": "plan_beneficios",
     "codigo_glosa": "codigo_glosa",
     "concepto_glosa": "concepto_glosa",
     "valor_facturado": "valor_facturado",
     "valor_glosado": "valor_glosado",
     "estado_glosa": "estado_glosa",
     "usuario_auditor": "usuario_auditor",
+    "codigo_servicio": "codigo_servicio",
+    "tipo_servicio": "tipo_servicio",
     "servicio_glosado": "servicio_glosado",
+    "codigo_cum": "codigo_cum",
+    "codigo_ium": "codigo_ium",
+    "codigo_centro_costo": "codigo_centro_costo",
     "centro_costo": "centro_costo",
     "observacion_general": "observacion_general",
 }
+
+VALID_SERVICE_TYPES = (
+    "Medicamento",
+    "Insumo",
+    "Consulta",
+    "Estancia",
+    "Procedimiento",
+    "Servicio",
+)
+
+MOTIVO_GENERAL_MAP: dict[str, str] = {
+    "AU": "AUTORIZACIONES",
+    "TA": "TARIFAS",
+    "SO": "SOPORTES",
+    "CO": "COBERTURA",
+    "CL": "CALIDAD",
+    "FA": "FACTURACIÓN",
+}
+
+
+def classify_motivo_general(codigo: str) -> tuple[str, str]:
+    """Clasifica un código de glosa (Res. 3047 o numérico DGH) en su motivo general."""
+    cod = str(codigo or "").strip().upper()
+    pref = cod[:2]
+    if pref in MOTIVO_GENERAL_MAP:
+        return pref, MOTIVO_GENERAL_MAP[pref]
+    legacy_digit = {
+        "1": ("FA", MOTIVO_GENERAL_MAP["FA"]),
+        "2": ("TA", MOTIVO_GENERAL_MAP["TA"]),
+        "3": ("SO", MOTIVO_GENERAL_MAP["SO"]),
+        "4": ("AU", MOTIVO_GENERAL_MAP["AU"]),
+        "5": ("CO", MOTIVO_GENERAL_MAP["CO"]),
+        "6": ("CL", MOTIVO_GENERAL_MAP["CL"]),
+    }
+    if cod[:1] in legacy_digit:
+        return legacy_digit[cod[:1]]
+    return "OT", "OTROS"
+
+
+def classify_tipo_servicio_fallback(servicio_nombre: str, tipo_raw: str = "") -> str:
+    """Clasifica el tipo de servicio en una de las 6 categorías oficiales cuando no viene de SQL."""
+    raw = str(tipo_raw or "").strip()
+    if raw in VALID_SERVICE_TYPES:
+        return raw
+    txt = str(servicio_nombre or "").upper()
+    if any(k in txt for k in ("MG", "ML", "AMP", "TAB", "CAP", "SOLUCION INY", "MEDIC", "OXIGENO")):
+        return "Medicamento"
+    if any(k in txt for k in ("CATETER", "JERINGA", "GUANTE", "INSUMO", "MATERIAL", "SUTURA", "PROTESIS")):
+        return "Insumo"
+    if any(k in txt for k in ("ESTANCIA", "HABITACION", "CAMA", "UCI", "OBSERVACION")):
+        return "Estancia"
+    if "CONSULTA" in txt or "INTERCONSULTA" in txt or "VISITA" in txt:
+        return "Consulta"
+    if any(k in txt for k in ("CIRUGIA", "APENDICECTOMIA", "ECOCARDIO", "BIOPSIA", "PROCEDIMIENTO", "RADIOGRAFIA", "LABORATORIO")):
+        return "Procedimiento"
+    return "Servicio"
 
 MAX_PDF_DETAIL_ROWS = 500
 
@@ -209,11 +277,15 @@ class ExternalGlosasReportData:
     porcentaje_glosado: float
     promedio_por_glosa: float
     resumen_por_entidad: list[dict[str, Any]] = field(default_factory=list)
+    entidades_catalogo_nit: list[dict[str, Any]] = field(default_factory=list)
     resumen_por_estado: list[dict[str, Any]] = field(default_factory=list)
     resumen_por_servicio: list[dict[str, Any]] = field(default_factory=list)
     resumen_por_facturador: list[dict[str, Any]] = field(default_factory=list)
     resumen_top_conceptos: list[dict[str, Any]] = field(default_factory=list)
+    resumen_por_centro_costo: list[dict[str, Any]] = field(default_factory=list)
+    resumen_top_motivos: list[dict[str, Any]] = field(default_factory=list)
     registros: list[dict[str, Any]] = field(default_factory=list)
+    entity_grouping_mode: str = "entidad"
     is_preview_data: bool = False
     source_note: str = ""
 
@@ -319,11 +391,14 @@ class ExternalGlosasReportService:
         is_preview_data: bool = False,
         source_note: str = "",
         breakdowns: dict[str, list[dict[str, Any]]] | None = None,
+        group_by_entity: str = "entidad",
     ) -> ExternalGlosasReportData:
         """Normaliza registros crudos aplicando mapeo de columnas, filtros y agregaciones."""
         d_desde = _to_iso_date(fecha_desde)
         d_hasta = _to_iso_date(fecha_hasta)
-        entidad_clean = str(entidad_filter or "").strip().upper()
+        grouping = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
+        entidad_raw = str(entidad_filter or "").strip()
+        entidad_clean = entidad_raw.upper()
         filter_entidad = entidad_clean not in ("", "TODAS", "ALL", "NONE")
 
         normalized: list[dict[str, Any]] = []
@@ -335,23 +410,75 @@ class ExternalGlosasReportService:
             if d_hasta and fecha_obj and fecha_obj > d_hasta:
                 continue
 
-            entidad_val = str(self.schema.resolve_value(row, "entidad_eps", "SIN ENTIDAD")).strip().upper()
-            if filter_entidad and entidad_clean not in entidad_val:
-                continue
+            nit_val = str(self.schema.resolve_value(row, "nit_entidad", "")).strip()
+            entidad_val = str(self.schema.resolve_value(row, "entidad_eps", "SIN ENTIDAD")).strip().upper() or "SIN ENTIDAD"
+            plan_val = str(self.schema.resolve_value(row, "plan_beneficios", "")).strip().upper() or entidad_val
+
+            if filter_entidad:
+                if entidad_clean.startswith("NIT:"):
+                    target_nit = entidad_clean[4:].strip()
+                    if nit_val.upper() != target_nit:
+                        continue
+                elif grouping == "plan":
+                    if entidad_clean not in plan_val:
+                        continue
+                else:
+                    if (
+                        entidad_clean not in entidad_val
+                        and entidad_clean not in nit_val.upper()
+                        and entidad_clean not in plan_val
+                    ):
+                        continue
 
             val_facturado = _to_float(self.schema.resolve_value(row, "valor_facturado", 0.0))
             val_glosado = _to_float(self.schema.resolve_value(row, "valor_glosado", 0.0))
             estado_val = str(self.schema.resolve_value(row, "estado_glosa", "PENDIENTE")).strip().upper() or "PENDIENTE"
+            srv_nombre = str(self.schema.resolve_value(row, "servicio_glosado", "")).strip()
+            tipo_srv = classify_tipo_servicio_fallback(
+                srv_nombre,
+                str(self.schema.resolve_value(row, "tipo_servicio", "")).strip(),
+            )
+            cum_val = str(self.schema.resolve_value(row, "codigo_cum", "")).strip() if tipo_srv == "Medicamento" else ""
+            ium_val = str(self.schema.resolve_value(row, "codigo_ium", "")).strip() if tipo_srv == "Medicamento" else ""
+            raw_fecha_fac = self.schema.resolve_value(row, "fecha_factura", "")
+            raw_fecha_srv = self.schema.resolve_value(row, "fecha_servicio", "")
+            raw_fecha_reg = self.schema.resolve_value(row, "fecha_registro_glosa", "")
+            fecha_fac_obj = _to_iso_date(raw_fecha_fac)
+            fecha_srv_obj = _to_iso_date(raw_fecha_srv)
+            fecha_reg_obj = _to_iso_date(raw_fecha_reg)
+            raw_dias = self.schema.resolve_value(row, "dias_factura_glosa", None)
+            if raw_dias is not None and raw_dias != "":
+                try:
+                    dias_fg: int | None = int(float(raw_dias))
+                except (TypeError, ValueError):
+                    dias_fg = (fecha_obj - fecha_fac_obj).days if (fecha_obj and fecha_fac_obj) else None
+            else:
+                dias_fg = (fecha_obj - fecha_fac_obj).days if (fecha_obj and fecha_fac_obj) else None
+            codigo_glosa_val = str(self.schema.resolve_value(row, "codigo_glosa", "")).strip()
+            motivo_gen_cod, _ = classify_motivo_general(codigo_glosa_val)
 
             normalized.append(
                 {
                     "id_glosa": str(self.schema.resolve_value(row, "id_glosa", idx)),
+                    "referencia_glosa_eps": str(self.schema.resolve_value(row, "referencia_glosa_eps", "")).strip(),
                     "fecha_glosa": fecha_obj.isoformat() if fecha_obj else str(raw_fecha or ""),
+                    "fecha_factura": fecha_fac_obj.isoformat() if fecha_fac_obj else str(raw_fecha_fac or ""),
+                    "fecha_servicio": fecha_srv_obj.isoformat() if fecha_srv_obj else str(raw_fecha_srv or ""),
+                    "fecha_registro_glosa": fecha_reg_obj.isoformat() if fecha_reg_obj else str(raw_fecha_reg or ""),
+                    "dias_factura_glosa": dias_fg,
                     "numero_factura": str(self.schema.resolve_value(row, "numero_factura", "")).strip(),
+                    "nit_entidad": nit_val,
                     "entidad_eps": entidad_val,
-                    "codigo_glosa": str(self.schema.resolve_value(row, "codigo_glosa", "")).strip(),
+                    "plan_beneficios": plan_val,
+                    "codigo_glosa": codigo_glosa_val,
+                    "motivo_general_codigo": motivo_gen_cod,
                     "concepto_glosa": str(self.schema.resolve_value(row, "concepto_glosa", "")).strip(),
-                    "servicio_glosado": str(self.schema.resolve_value(row, "servicio_glosado", "")).strip(),
+                    "codigo_servicio": str(self.schema.resolve_value(row, "codigo_servicio", "")).strip(),
+                    "tipo_servicio": tipo_srv,
+                    "servicio_glosado": srv_nombre,
+                    "codigo_cum": cum_val,
+                    "codigo_ium": ium_val,
+                    "codigo_centro_costo": str(self.schema.resolve_value(row, "codigo_centro_costo", "")).strip(),
                     "centro_costo": str(self.schema.resolve_value(row, "centro_costo", "")).strip(),
                     "observacion_general": str(self.schema.resolve_value(row, "observacion_general", "")).strip(),
                     "estado_glosa": estado_val,
@@ -382,20 +509,35 @@ class ExternalGlosasReportService:
         pct_glosado = round((total_glosado / total_facturado * 100.0), 2) if total_facturado > 0 else 0.0
         promedio_glosa = round((total_glosado / total_glosas), 2) if total_glosas > 0 else 0.0
 
-        # Agrupar por entidad (deduplicando valor facturado por factura dentro de cada entidad)
+        # Agrupar por Entidad (NIT / Nombre) o por Plan de Beneficios, deduplicando factura única
         entidad_map: dict[str, dict[str, Any]] = {}
         estado_map: dict[str, dict[str, Any]] = {}
         for r in normalized:
-            ent = r["entidad_eps"] or "SIN ENTIDAD"
-            if ent not in entidad_map:
-                entidad_map[ent] = {
-                    "entidad": ent,
+            nit = r["nit_entidad"]
+            ent_name = r["entidad_eps"] or "SIN ENTIDAD"
+            plan_name = r["plan_beneficios"] or ent_name
+            if grouping == "plan":
+                group_key = f"PLAN:{plan_name}"
+                display_name = plan_name
+                filter_key = plan_name
+            else:
+                group_key = f"NIT:{nit}" if nit else f"NOM:{ent_name}"
+                display_name = ent_name
+                filter_key = f"NIT:{nit}" if nit else ent_name
+
+            if group_key not in entidad_map:
+                entidad_map[group_key] = {
+                    "entidad": display_name,
+                    "nit": nit,
+                    "filter_key": filter_key,
+                    "_planes": set(),
                     "cantidad_glosas": 0,
                     "_facturas": set(),
                     "valor_facturado": 0.0,
                     "valor_glosado": 0.0,
                 }
-            e_item = entidad_map[ent]
+            e_item = entidad_map[group_key]
+            e_item["_planes"].add(plan_name)
             e_item["cantidad_glosas"] += 1
             fac = r["numero_factura"]
             if fac:
@@ -422,6 +564,9 @@ class ExternalGlosasReportService:
             resumen_por_entidad.append(
                 {
                     "entidad": e_item["entidad"],
+                    "nit": e_item["nit"],
+                    "filter_key": e_item["filter_key"],
+                    "planes_beneficios": len(e_item["_planes"]),
                     "cantidad_glosas": cant,
                     "facturas_unicas": len(e_item["_facturas"]),
                     "valor_facturado": round(e_item["valor_facturado"], 2),
@@ -430,6 +575,26 @@ class ExternalGlosasReportService:
                 }
             )
         resumen_por_entidad.sort(key=lambda x: x["cantidad_glosas"], reverse=True)
+
+        # Catálogo siempre agrupado por NIT para el selector desplegable de entidades
+        nit_catalog_map: dict[str, dict[str, Any]] = {}
+        for r in normalized:
+            nit = r["nit_entidad"]
+            ent_name = r["entidad_eps"] or "SIN ENTIDAD"
+            cat_key = f"NIT:{nit}" if nit else f"NOM:{ent_name}"
+            if cat_key not in nit_catalog_map:
+                nit_catalog_map[cat_key] = {
+                    "nit": nit,
+                    "entidad": ent_name,
+                    "filter_key": f"NIT:{nit}" if nit else ent_name,
+                    "cantidad_glosas": 0,
+                }
+            nit_catalog_map[cat_key]["cantidad_glosas"] += 1
+        entidades_catalogo_nit = sorted(
+            nit_catalog_map.values(),
+            key=lambda x: x["cantidad_glosas"],
+            reverse=True,
+        )
 
         resumen_por_estado: list[dict[str, Any]] = []
         for st_item in estado_map.values():
@@ -444,9 +609,13 @@ class ExternalGlosasReportService:
             )
         resumen_por_estado.sort(key=lambda x: x["cantidad_glosas"], reverse=True)
 
-        resumen_por_servicio, resumen_por_facturador, resumen_top_conceptos = (
-            self._build_breakdowns(normalized, breakdowns)
-        )
+        (
+            resumen_por_servicio,
+            resumen_por_facturador,
+            resumen_top_conceptos,
+            resumen_por_centro_costo,
+            resumen_top_motivos,
+        ) = self._build_breakdowns(normalized, breakdowns)
 
         period_key = str(periodicity or "MENSUAL").strip().upper()
         return ExternalGlosasReportData(
@@ -464,11 +633,15 @@ class ExternalGlosasReportService:
             porcentaje_glosado=pct_glosado,
             promedio_por_glosa=promedio_glosa,
             resumen_por_entidad=resumen_por_entidad,
+            entidades_catalogo_nit=entidades_catalogo_nit,
             resumen_por_estado=resumen_por_estado,
             resumen_por_servicio=resumen_por_servicio,
             resumen_por_facturador=resumen_por_facturador,
             resumen_top_conceptos=resumen_top_conceptos,
+            resumen_por_centro_costo=resumen_por_centro_costo,
+            resumen_top_motivos=resumen_top_motivos,
             registros=normalized,
+            entity_grouping_mode=grouping,
             is_preview_data=is_preview_data,
             source_note=source_note,
         )
@@ -488,18 +661,149 @@ class ExternalGlosasReportService:
         self,
         normalized: list[dict[str, Any]],
         breakdowns: dict[str, list[dict[str, Any]]] | None,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-        """Normaliza los 3 desgloses (SQL o agregados en memoria en modo preview/test)."""
-        if breakdowns is not None:
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+    ]:
+        """Normaliza los 5 desgloses (SQL o agregados en memoria en modo preview/test)."""
+        has_srv = breakdowns is not None and "por_servicio" in breakdowns
+        has_fac = breakdowns is not None and "por_facturador" in breakdowns
+        has_con = breakdowns is not None and "top_conceptos" in breakdowns
+        has_cc = breakdowns is not None and "por_centro_costo" in breakdowns
+        has_mot = breakdowns is not None and "top_motivos" in breakdowns
+
+        # Agregaciones en memoria para las partes que no vengan de SQL
+        srv_map: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+        fac_map: dict[str, dict[str, Any]] = {}
+        con_map: dict[str, dict[str, Any]] = {}
+        cc_map: dict[str, dict[str, Any]] = {}
+        mot_map: dict[str, dict[str, Any]] = {}
+
+        if not (has_srv and has_fac and has_con and has_cc and has_mot):
+            for r in normalized:
+                fac_num = r.get("numero_factura") or ""
+                val_g = float(r.get("valor_glosado") or 0.0)
+
+                if not has_srv:
+                    srv_name = r.get("servicio_glosado") or "SIN SERVICIO ASOCIADO"
+                    cod_srv = r.get("codigo_servicio") or ""
+                    tipo_srv = classify_tipo_servicio_fallback(srv_name, r.get("tipo_servicio") or "")
+                    cum_srv = (r.get("codigo_cum") or "") if tipo_srv == "Medicamento" else ""
+                    ium_srv = (r.get("codigo_ium") or "") if tipo_srv == "Medicamento" else ""
+                    s_key = (cod_srv, srv_name, tipo_srv, cum_srv, ium_srv)
+                    if s_key not in srv_map:
+                        srv_map[s_key] = {
+                            "codigo_servicio": cod_srv,
+                            "servicio_glosado": srv_name,
+                            "tipo_servicio": tipo_srv,
+                            "codigo_cum": cum_srv,
+                            "codigo_ium": ium_srv,
+                            "cantidad_glosas": 0,
+                            "_facs": set(),
+                            "total_valor_glosado": 0.0,
+                        }
+                    srv_map[s_key]["cantidad_glosas"] += 1
+                    if fac_num:
+                        srv_map[s_key]["_facs"].add(fac_num)
+                    srv_map[s_key]["total_valor_glosado"] += val_g
+
+                if not has_fac:
+                    usr = r.get("usuario_auditor") or "SISTEMA"
+                    if usr not in fac_map:
+                        fac_map[usr] = {
+                            "usuario_facturador": usr,
+                            "nombre_facturador": usr,
+                            "cantidad_items_glosados": 0,
+                            "_facs": set(),
+                            "total_valor_glosado": 0.0,
+                        }
+                    fac_map[usr]["cantidad_items_glosados"] += 1
+                    if fac_num:
+                        fac_map[usr]["_facs"].add(fac_num)
+                    fac_map[usr]["total_valor_glosado"] += val_g
+
+                if not has_con:
+                    cod = r.get("codigo_glosa") or "N/A"
+                    if cod not in con_map:
+                        con_map[cod] = {
+                            "codigo_concepto": cod,
+                            "nombre_concepto": r.get("concepto_glosa") or "",
+                            "clase_objecion": "Ninguno",
+                            "cantidad_glosas": 0,
+                            "_facs": set(),
+                            "total_valor_glosado": 0.0,
+                        }
+                    con_map[cod]["cantidad_glosas"] += 1
+                    if fac_num:
+                        con_map[cod]["_facs"].add(fac_num)
+                    con_map[cod]["total_valor_glosado"] += val_g
+
+                if not has_cc:
+                    cc_nom = r.get("centro_costo") or "SIN CENTRO DE COSTO"
+                    if cc_nom not in cc_map:
+                        cc_map[cc_nom] = {
+                            "codigo_centro_costo": "S/C",
+                            "nombre_centro_costo": cc_nom,
+                            "cantidad_glosas": 0,
+                            "_facs": set(),
+                            "total_valor_glosado": 0.0,
+                        }
+                    cc_map[cc_nom]["cantidad_glosas"] += 1
+                    if fac_num:
+                        cc_map[cc_nom]["_facs"].add(fac_num)
+                    cc_map[cc_nom]["total_valor_glosado"] += val_g
+
+                if not has_mot:
+                    cod_mot, lbl_mot = classify_motivo_general(r.get("codigo_glosa") or "")
+                    if cod_mot not in mot_map:
+                        mot_map[cod_mot] = {
+                            "codigo_motivo": cod_mot,
+                            "motivo_general": lbl_mot,
+                            "cantidad_glosas": 0,
+                            "_facs": set(),
+                            "total_valor_glosado": 0.0,
+                        }
+                    mot_map[cod_mot]["cantidad_glosas"] += 1
+                    if fac_num:
+                        mot_map[cod_mot]["_facs"].add(fac_num)
+                    mot_map[cod_mot]["total_valor_glosado"] += val_g
+
+        if has_srv and breakdowns is not None:
+            por_servicio = []
+            for r in breakdowns["por_servicio"]:
+                srv_name = str(r.get("servicio_glosado") or "SIN SERVICIO ASOCIADO").strip()
+                tipo_srv = classify_tipo_servicio_fallback(srv_name, str(r.get("tipo_servicio") or "").strip())
+                por_servicio.append(
+                    {
+                        "codigo_servicio": str(r.get("codigo_servicio") or "").strip(),
+                        "servicio_glosado": srv_name,
+                        "tipo_servicio": tipo_srv,
+                        "codigo_cum": str(r.get("codigo_cum") or "").strip() if tipo_srv == "Medicamento" else "",
+                        "codigo_ium": str(r.get("codigo_ium") or "").strip() if tipo_srv == "Medicamento" else "",
+                        "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
+                        "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
+                        "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
+                    }
+                )
+        else:
             por_servicio = [
                 {
-                    "servicio_glosado": str(r.get("servicio_glosado") or "SIN SERVICIO ASOCIADO").strip(),
-                    "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
-                    "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
-                    "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
+                    "codigo_servicio": v["codigo_servicio"],
+                    "servicio_glosado": v["servicio_glosado"],
+                    "tipo_servicio": v["tipo_servicio"],
+                    "codigo_cum": v["codigo_cum"],
+                    "codigo_ium": v["codigo_ium"],
+                    "cantidad_glosas": v["cantidad_glosas"],
+                    "facturas_afectadas": len(v["_facs"]),
+                    "total_valor_glosado": v["total_valor_glosado"],
                 }
-                for r in breakdowns.get("por_servicio", [])
+                for v in srv_map.values()
             ]
+
+        if has_fac and breakdowns is not None:
             por_facturador = [
                 {
                     "usuario_facturador": str(r.get("usuario_facturador") or "SIN USUARIO").strip(),
@@ -508,8 +812,21 @@ class ExternalGlosasReportService:
                     "facturas_glosadas": int(r.get("facturas_glosadas") or 0),
                     "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
                 }
-                for r in breakdowns.get("por_facturador", [])
+                for r in breakdowns["por_facturador"]
             ]
+        else:
+            por_facturador = [
+                {
+                    "usuario_facturador": v["usuario_facturador"],
+                    "nombre_facturador": v["nombre_facturador"],
+                    "cantidad_items_glosados": v["cantidad_items_glosados"],
+                    "facturas_glosadas": len(v["_facs"]),
+                    "total_valor_glosado": v["total_valor_glosado"],
+                }
+                for v in fac_map.values()
+            ]
+
+        if has_con and breakdowns is not None:
             top_conceptos = [
                 {
                     "codigo_concepto": str(r.get("codigo_concepto") or "").strip(),
@@ -519,87 +836,76 @@ class ExternalGlosasReportService:
                     "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
                     "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
                 }
-                for r in breakdowns.get("top_conceptos", [])
+                for r in breakdowns["top_conceptos"]
             ]
-            return (
-                self._add_value_pct(por_servicio),
-                self._add_value_pct(por_facturador),
-                self._add_value_pct(top_conceptos),
-            )
-
-        # Fallback en memoria desde registros normalizados
-        srv_map: dict[str, dict[str, Any]] = {}
-        fac_map: dict[str, dict[str, Any]] = {}
-        con_map: dict[str, dict[str, Any]] = {}
-        for r in normalized:
-            fac_num = r.get("numero_factura") or ""
-            val_g = float(r.get("valor_glosado") or 0.0)
-
-            srv_name = r.get("servicio_glosado") or "SIN SERVICIO ASOCIADO"
-            if srv_name not in srv_map:
-                srv_map[srv_name] = {"servicio_glosado": srv_name, "cantidad_glosas": 0, "_facs": set(), "total_valor_glosado": 0.0}
-            srv_map[srv_name]["cantidad_glosas"] += 1
-            if fac_num:
-                srv_map[srv_name]["_facs"].add(fac_num)
-            srv_map[srv_name]["total_valor_glosado"] += val_g
-
-            usr = r.get("usuario_auditor") or "SISTEMA"
-            if usr not in fac_map:
-                fac_map[usr] = {"usuario_facturador": usr, "nombre_facturador": usr, "cantidad_items_glosados": 0, "_facs": set(), "total_valor_glosado": 0.0}
-            fac_map[usr]["cantidad_items_glosados"] += 1
-            if fac_num:
-                fac_map[usr]["_facs"].add(fac_num)
-            fac_map[usr]["total_valor_glosado"] += val_g
-
-            cod = r.get("codigo_glosa") or "N/A"
-            if cod not in con_map:
-                con_map[cod] = {
-                    "codigo_concepto": cod,
-                    "nombre_concepto": r.get("concepto_glosa") or "",
-                    "clase_objecion": "Ninguno",
-                    "cantidad_glosas": 0,
-                    "_facs": set(),
-                    "total_valor_glosado": 0.0,
+        else:
+            top_conceptos = [
+                {
+                    "codigo_concepto": v["codigo_concepto"],
+                    "nombre_concepto": v["nombre_concepto"],
+                    "clase_objecion": v["clase_objecion"],
+                    "cantidad_glosas": v["cantidad_glosas"],
+                    "facturas_afectadas": len(v["_facs"]),
+                    "total_valor_glosado": v["total_valor_glosado"],
                 }
-            con_map[cod]["cantidad_glosas"] += 1
-            if fac_num:
-                con_map[cod]["_facs"].add(fac_num)
-            con_map[cod]["total_valor_glosado"] += val_g
+                for v in con_map.values()
+            ]
 
-        por_servicio = [
-            {
-                "servicio_glosado": v["servicio_glosado"],
-                "cantidad_glosas": v["cantidad_glosas"],
-                "facturas_afectadas": len(v["_facs"]),
-                "total_valor_glosado": v["total_valor_glosado"],
-            }
-            for v in srv_map.values()
-        ]
-        por_facturador = [
-            {
-                "usuario_facturador": v["usuario_facturador"],
-                "nombre_facturador": v["nombre_facturador"],
-                "cantidad_items_glosados": v["cantidad_items_glosados"],
-                "facturas_glosadas": len(v["_facs"]),
-                "total_valor_glosado": v["total_valor_glosado"],
-            }
-            for v in fac_map.values()
-        ]
-        top_conceptos = [
-            {
-                "codigo_concepto": v["codigo_concepto"],
-                "nombre_concepto": v["nombre_concepto"],
-                "clase_objecion": v["clase_objecion"],
-                "cantidad_glosas": v["cantidad_glosas"],
-                "facturas_afectadas": len(v["_facs"]),
-                "total_valor_glosado": v["total_valor_glosado"],
-            }
-            for v in con_map.values()
-        ]
+        if has_cc and breakdowns is not None:
+            por_centro_costo = [
+                {
+                    "codigo_centro_costo": str(r.get("codigo_centro_costo") or "S/C").strip(),
+                    "nombre_centro_costo": str(r.get("nombre_centro_costo") or "SIN CENTRO DE COSTO").strip(),
+                    "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
+                    "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
+                    "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
+                }
+                for r in breakdowns["por_centro_costo"]
+            ]
+        else:
+            por_centro_costo = [
+                {
+                    "codigo_centro_costo": v["codigo_centro_costo"],
+                    "nombre_centro_costo": v["nombre_centro_costo"],
+                    "cantidad_glosas": v["cantidad_glosas"],
+                    "facturas_afectadas": len(v["_facs"]),
+                    "total_valor_glosado": v["total_valor_glosado"],
+                }
+                for v in cc_map.values()
+            ]
+
+        if has_mot and breakdowns is not None:
+            top_motivos = []
+            for r in breakdowns["top_motivos"]:
+                cod_m = str(r.get("codigo_motivo") or "OT").strip().upper()
+                lbl_m = str(r.get("motivo_general") or MOTIVO_GENERAL_MAP.get(cod_m, "OTROS")).strip()
+                top_motivos.append(
+                    {
+                        "codigo_motivo": cod_m,
+                        "motivo_general": lbl_m,
+                        "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
+                        "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
+                        "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
+                    }
+                )
+        else:
+            top_motivos = [
+                {
+                    "codigo_motivo": v["codigo_motivo"],
+                    "motivo_general": v["motivo_general"],
+                    "cantidad_glosas": v["cantidad_glosas"],
+                    "facturas_afectadas": len(v["_facs"]),
+                    "total_valor_glosado": v["total_valor_glosado"],
+                }
+                for v in mot_map.values()
+            ]
+
         return (
             self._add_value_pct(por_servicio),
             self._add_value_pct(por_facturador),
             self._add_value_pct(top_conceptos),
+            self._add_value_pct(por_centro_costo),
+            self._add_value_pct(top_motivos),
         )
 
     def fetch_report(
@@ -609,25 +915,39 @@ class ExternalGlosasReportService:
         fecha_hasta: str | None = None,
         entidad_filter: str | None = None,
         mode: str = "rolling",
+        group_by_entity: str = "entidad",
     ) -> ExternalGlosasReportData:
         """
         Obtiene los datos del periodo indicado desde el proveedor externo (si está conectado)
         o genera datos de previsualización consistentes si el origen SQL no está disponible.
         """
         period_key = str(periodicity or "MENSUAL").strip().upper()
+        grouping = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
         calc_desde, calc_hasta = PeriodRangeCalculator.calculate_range(period_key, mode=mode)
 
         f_desde = (_to_iso_date(fecha_desde) or calc_desde).isoformat()
         f_hasta = (_to_iso_date(fecha_hasta) or calc_hasta).isoformat()
 
         if self.custom_query_fn is not None:
+            supports_grouping = bool(getattr(self.custom_query_fn, "supports_entity_grouping", False))
             try:
-                raw_records = self.custom_query_fn(f_desde, f_hasta, entidad_filter)
+                if supports_grouping:
+                    raw_records = self.custom_query_fn(  # type: ignore[call-arg]
+                        f_desde, f_hasta, entidad_filter, group_by_entity=grouping
+                    )
+                else:
+                    raw_records = self.custom_query_fn(f_desde, f_hasta, entidad_filter)
+
                 breakdowns = None
                 fetch_bd = getattr(self.custom_query_fn, "fetch_breakdowns", None)
                 if callable(fetch_bd):
                     try:
-                        breakdowns = fetch_bd(f_desde, f_hasta, entidad_filter)
+                        if supports_grouping:
+                            breakdowns = fetch_bd(
+                                f_desde, f_hasta, entidad_filter, group_by_entity=grouping
+                            )
+                        else:
+                            breakdowns = fetch_bd(f_desde, f_hasta, entidad_filter)
                     except Exception as bd_ex:
                         logger.warning("No se pudieron cargar desgloses SQL adicionales: %s", bd_ex)
 
@@ -645,6 +965,7 @@ class ExternalGlosasReportService:
                     is_preview_data=False,
                     source_note=note,
                     breakdowns=breakdowns,
+                    group_by_entity=grouping,
                 )
             except Exception as ex:
                 logger.warning("Fallo consulta SQL externa, usando fallback de previsualizacion: %s", ex)
@@ -657,6 +978,7 @@ class ExternalGlosasReportService:
                     entidad_filter=entidad_filter,
                     is_preview_data=True,
                     source_note=f"Modo previsualizacion (SQL no disponible: {ex})",
+                    group_by_entity=grouping,
                 )
 
         # Datos de previsualización mientras se configura proveedor externo
@@ -669,6 +991,7 @@ class ExternalGlosasReportService:
             entidad_filter=entidad_filter,
             is_preview_data=True,
             source_note="Modo previsualizacion (sin proveedor SQL conectado).",
+            group_by_entity=grouping,
         )
 
     def _generate_preview_records(self, fecha_desde: str, fecha_hasta: str) -> list[dict[str, Any]]:
@@ -678,32 +1001,49 @@ class ExternalGlosasReportService:
         span = max((d_end - d_start).days, 1)
 
         samples = [
-            ("SANITAS", "GL-1001", "FC000048102", "TA0601", "Tarifa pactada superior a contrato", "OBJETADA", 2450000.0, 420000.0),
-            ("SANITAS", "GL-1002", "FC000048109", "SO4801", "Soporte de historia clinica incompleto", "EN REVISION", 1890000.0, 315000.0),
-            ("MUTUALSER", "GL-1003", "FC000048115", "FA0203", "Falta autorizacion de procedimiento", "PENDIENTE", 3200000.0, 680000.0),
-            ("COOSALUD", "GL-1004", "FC000048122", "AU0101", "Autorizacion vencida al egreso", "CONTESTADA", 1420000.0, 290000.0),
-            ("PREVISORA", "GL-1005", "FC000048130", "TA0302", "Diferencia en cobro de insumos", "PENDIENTE", 980000.0, 175000.0),
-            ("SANITAS", "GL-1006", "FC000048144", "SO2104", "Falta firma de auditoria medica", "ACEPTADA", 4150000.0, 510000.0),
-            ("MUTUALSER", "GL-1007", "FC000048151", "FA0105", "Factura radicada fuera de termino", "OBJETADA", 2100000.0, 445000.0),
-            ("COOSALUD", "GL-1008", "FC000048166", "DE0102", "Devolucion por inconsistencia en RIPS", "PENDIENTE", 1650000.0, 380000.0),
+            ("800251440", "EPS SANITAS S.A.S", "SANITAS CONTRIBUTIVO", "GL-1001", "FC000048102", "TA0601", "Tarifa pactada superior a contrato", "OBJETADA", "890201", "Consulta", "CONSULTA DE PRIMERA VEZ POR MEDICINA ESPECIALIZADA", "", "", "CONSULTA EXTERNA", 2450000.0, 420000.0),
+            ("800251440", "EPS SANITAS S.A.S", "SANITAS SUBSIDIADO", "GL-1002", "FC000048109", "SO4801", "Soporte de historia clinica incompleto", "EN REVISION", "020007947-01", "Medicamento", "OCTREOTIDA 0.1MG/1ML SOLUCION INYECTABLE", "20007947-2", "1O104800", "HOSPITALIZACION PISO DOS", 1890000.0, 315000.0),
+            ("806008394", "MUTUAL SER EPS-S", "MUTUAL SER SUBSIDIADO", "GL-1003", "FC000048115", "FA0203", "Diferencia en cantidades facturadas", "PENDIENTE", "01-000605", "Insumo", "ADAPTADOR HEPARINIZADO", "", "", "UCI ADULTOS", 3200000.0, 680000.0),
+            ("900226715", "COOSALUD EPS S.A", "COOSALUD CONTRIBUTIVO", "GL-1004", "FC000048122", "AU0101", "Autorizacion vencida al egreso", "CONTESTADA", "044304", "Procedimiento", "APENDICECTOMIA VIA ABIERTA", "", "", "CIRUGIA", 1420000.0, 290000.0),
+            ("860002400", "LA PREVISORA S.A.", "PREVISORA SOAT", "GL-1005", "FC000048130", "CL0101", "Pertinencia clinica de estancia", "PENDIENTE", "106M01", "Estancia", "ESTANCIA EN UNIDAD DE CUIDADOS INTENSIVOS", "", "", "UCI ADULTOS", 980000.0, 175000.0),
+            ("800251440", "EPS SANITAS S.A.S", "SANITAS CONTRIBUTIVO", "GL-1006", "FC000048144", "CO0101", "Servicio no incluido en cobertura", "ACEPTADA", "21602ST", "Servicio", "DERECHOS DE SALA DE PROCEDIMIENTOS", "", "", "URGENCIA GENERAL", 4150000.0, 510000.0),
+            ("806008394", "MUTUAL SER EPS-S", "MUTUAL SER CONTRIBUTIVO", "GL-1007", "FC000048151", "FA0105", "Factura radicada fuera de termino", "OBJETADA", "000029522-03", "Medicamento", "ACEITE DE PESCADO (OMEGAVEN) 100 ML", "11701-1", "1A102048", "UCI NEONATAL", 2100000.0, 445000.0),
+            ("900226715", "COOSALUD EPS S.A", "COOSALUD SUBSIDIADO", "GL-1008", "FC000048166", "SO0102", "Devolucion por inconsistencia en RIPS", "PENDIENTE", "890402", "Consulta", "INTERCONSULTA POR ESPECIALISTA", "", "", "URGENCIA GENERAL", 1650000.0, 380000.0),
         ]
 
         col = self.schema.column_mapping
         records: list[dict[str, Any]] = []
         total = len(samples)
-        for idx, (eps, id_g, fact, cod, conc, est, v_fac, v_glo) in enumerate(samples):
+        for idx, (nit, eps, plan, id_g, fact, cod, conc, est, cod_srv, tipo_srv, srv_nom, cum, ium, cc, v_fac, v_glo) in enumerate(samples):
             offset_days = int(round((idx / max(total - 1, 1)) * span))
             rec_date = min(d_start + timedelta(days=offset_days), d_end)
+            fac_date = rec_date - timedelta(days=12 + idx)
+            srv_date = fac_date - timedelta(days=3)
+            reg_date = min(rec_date + timedelta(days=1), d_end)
             records.append(
                 {
                     col.get("id_glosa", "id_glosa"): id_g,
+                    col.get("referencia_glosa_eps", "referencia_glosa_eps"): f"REF-{1000 + idx}",
                     col.get("fecha_glosa", "fecha_glosa"): rec_date.isoformat(),
+                    col.get("fecha_factura", "fecha_factura"): fac_date.isoformat(),
+                    col.get("fecha_servicio", "fecha_servicio"): srv_date.isoformat(),
+                    col.get("fecha_registro_glosa", "fecha_registro_glosa"): reg_date.isoformat(),
+                    col.get("dias_factura_glosa", "dias_factura_glosa"): (rec_date - fac_date).days,
                     col.get("numero_factura", "numero_factura"): fact,
+                    col.get("nit_entidad", "nit_entidad"): nit,
                     col.get("entidad_eps", "entidad_eps"): eps,
+                    col.get("plan_beneficios", "plan_beneficios"): plan,
                     col.get("codigo_glosa", "codigo_glosa"): cod,
                     col.get("concepto_glosa", "concepto_glosa"): conc,
                     col.get("estado_glosa", "estado_glosa"): est,
                     col.get("usuario_auditor", "usuario_auditor"): "AUDITORIA_SISTEMA",
+                    col.get("codigo_servicio", "codigo_servicio"): cod_srv,
+                    col.get("tipo_servicio", "tipo_servicio"): tipo_srv,
+                    col.get("servicio_glosado", "servicio_glosado"): srv_nom,
+                    col.get("codigo_cum", "codigo_cum"): cum,
+                    col.get("codigo_ium", "codigo_ium"): ium,
+                    col.get("codigo_centro_costo", "codigo_centro_costo"): f"0{idx + 1}00",
+                    col.get("centro_costo", "centro_costo"): cc,
                     col.get("valor_facturado", "valor_facturado"): v_fac,
                     col.get("valor_glosado", "valor_glosado"): v_glo,
                 }
@@ -932,17 +1272,22 @@ class GlosasReportExporter:
         border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
         # Encabezado institucional
-        ws_res.merge_cells("A1:F1")
+        ws_res.merge_cells("A1:H1")
         ws_res["A1"] = "CLINICA LA CONCEPCION - INFORME DE GLOSAS (BD EXTERNA)"
         ws_res["A1"].font = title_font
         ws_res["A1"].fill = navy_fill
         ws_res["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
         ws_res.row_dimensions[1].height = 28
 
+        grouping_label = (
+            "Plan de Beneficios"
+            if report.entity_grouping_mode == "plan"
+            else "Entidad (NIT / Nombre)"
+        )
         meta_rows = [
             ("Periodicidad del Corte:", report.period_label, "Fecha de Generacion:", report.generated_at),
             ("Rango Evaluado:", f"{report.fecha_desde} al {report.fecha_hasta}", "Origen de Datos:", f"{report.database_name}.{report.table_name}"),
-            ("Modo de Datos:", "Previsualizacion (pendiente tabla final)" if report.is_preview_data else "Base de Datos Externa", "", ""),
+            ("Modo de Datos:", "Previsualizacion (pendiente tabla final)" if report.is_preview_data else "Base de Datos Externa", "Agrupacion:", grouping_label),
         ]
         for r_idx, (l1, v1, l2, v2) in enumerate(meta_rows, start=2):
             ws_res.cell(r_idx, 1, l1).font = bold_font
@@ -978,11 +1323,17 @@ class GlosasReportExporter:
             elif c_idx == 5:
                 c_v.number_format = "0.0%"
 
-        # Tabla 1: Resumen por Entidad / EPS
+        # Tabla 1: Resumen por Entidad (NIT / Nombre) o Plan de Beneficios
         row_cursor = 10
-        ws_res.cell(row_cursor, 1, "DISTRIBUCION POR ENTIDAD / EPS").font = section_font
+        ent_section_title = (
+            "DISTRIBUCION POR PLAN DE BENEFICIOS"
+            if report.entity_grouping_mode == "plan"
+            else "DISTRIBUCION POR ENTIDAD (NIT / NOMBRE)"
+        )
+        ws_res.cell(row_cursor, 1, ent_section_title).font = section_font
         row_cursor += 1
-        ent_cols = ["Entidad / EPS", "Cantidad Glosas", "Facturas Unicas", "Valor Facturado", "Valor Glosado", "Participacion %"]
+        ent_col_title = "Plan de Beneficios" if report.entity_grouping_mode == "plan" else "Entidad / EPS"
+        ent_cols = ["NIT", ent_col_title, "Planes", "Cantidad Glosas", "Facturas Unicas", "Valor Facturado", "Valor Glosado", "Participacion %"]
         for c_idx, col_name in enumerate(ent_cols, start=1):
             cell = ws_res.cell(row_cursor, c_idx, col_name)
             cell.font = header_font
@@ -994,7 +1345,9 @@ class GlosasReportExporter:
         for idx_item, item in enumerate(report.resumen_por_entidad):
             fill = zebra_fill if idx_item % 2 else PatternFill(fill_type=None)
             vals = [
+                item.get("nit") or "",
                 item["entidad"],
+                item.get("planes_beneficios", 1),
                 item["cantidad_glosas"],
                 item["facturas_unicas"],
                 item["valor_facturado"],
@@ -1006,19 +1359,21 @@ class GlosasReportExporter:
                 c.font = body_font
                 c.fill = fill
                 c.border = border
-                if c_idx in (4, 5):
+                if c_idx in (6, 7):
                     c.number_format = "$#,##0"
                     c.alignment = Alignment(horizontal="right")
-                elif c_idx == 6:
+                elif c_idx == 8:
                     c.number_format = "0.0%"
                     c.alignment = Alignment(horizontal="right")
-                elif c_idx in (2, 3):
+                elif c_idx in (1, 3, 4, 5):
                     c.alignment = Alignment(horizontal="center")
             row_cursor += 1
 
         # Fila Total Entidades
         tot_vals = [
+            "",
             "TOTAL GENERAL",
+            sum(int(e.get("planes_beneficios", 1)) for e in report.resumen_por_entidad),
             report.total_glosas,
             report.total_facturas,
             report.valor_total_facturado,
@@ -1030,13 +1385,13 @@ class GlosasReportExporter:
             c.font = bold_font
             c.fill = total_fill
             c.border = border
-            if c_idx in (4, 5):
+            if c_idx in (6, 7):
                 c.number_format = "$#,##0"
                 c.alignment = Alignment(horizontal="right")
-            elif c_idx == 6:
+            elif c_idx == 8:
                 c.number_format = "0.0%"
                 c.alignment = Alignment(horizontal="right")
-            elif c_idx in (2, 3):
+            elif c_idx in (3, 4, 5):
                 c.alignment = Alignment(horizontal="center")
 
         # Tabla 2: Resumen por Estado
@@ -1070,11 +1425,11 @@ class GlosasReportExporter:
                     c.alignment = Alignment(horizontal="center")
             row_cursor += 1
 
-        res_widths = [26, 22, 18, 22, 22, 18]
+        res_widths = [18, 34, 12, 18, 18, 20, 20, 16]
         for c_idx, w in enumerate(res_widths, start=1):
             ws_res.column_dimensions[get_column_letter(c_idx)].width = w
 
-        # Helper compartido para escribir hojas de agrupación (Servicio / Facturador / Conceptos)
+        # Helper compartido para escribir hojas de agrupación
         def write_breakdown_sheet(
             sheet_name: str,
             headers: list[str],
@@ -1133,10 +1488,14 @@ class GlosasReportExporter:
                 last_col = get_column_letter(len(headers))
                 ws.auto_filter.ref = f"A1:{last_col}{len(rows_data) + 1}"
 
-        # Hoja 2: Glosas por Servicio
+        # Hoja 2: Glosas por Servicio (con código, categoría y CUM/IUM)
         srv_rows = [
             [
+                s.get("codigo_servicio", ""),
+                s.get("tipo_servicio", "Servicio"),
                 s["servicio_glosado"],
+                s.get("codigo_cum", ""),
+                s.get("codigo_ium", ""),
                 s["cantidad_glosas"],
                 s["facturas_afectadas"],
                 s["total_valor_glosado"],
@@ -1148,16 +1507,76 @@ class GlosasReportExporter:
         srv_tot_val = round(sum(s["total_valor_glosado"] for s in report.resumen_por_servicio), 2)
         write_breakdown_sheet(
             sheet_name="Glosas por Servicio",
-            headers=["Servicio Glosado", "Cantidad Glosas", "Facturas Afectadas", "Total Valor Glosado", "Participacion %"],
+            headers=[
+                "Codigo Servicio",
+                "Tipo",
+                "Servicio Glosado",
+                "Codigo CUM",
+                "Codigo IUM",
+                "Cantidad Glosas",
+                "Facturas Afectadas",
+                "Total Valor Glosado",
+                "Participacion %",
+            ],
             rows_data=srv_rows,
-            widths=[48, 18, 20, 22, 16],
-            money_col=4,
-            pct_col=5,
-            center_cols=(2, 3),
-            total_row=["TOTAL", srv_tot_cant, "", srv_tot_val, 1.0 if srv_tot_val > 0 else 0.0],
+            widths=[18, 16, 46, 18, 20, 16, 18, 22, 16],
+            money_col=8,
+            pct_col=9,
+            center_cols=(1, 2, 4, 5, 6, 7),
+            total_row=["TOTAL", "", "", "", "", srv_tot_cant, "", srv_tot_val, 1.0 if srv_tot_val > 0 else 0.0],
         )
 
-        # Hoja 3: Glosas por Facturador
+        # Hoja 3: Por Centro de Costos
+        cc_rows = [
+            [
+                c.get("codigo_centro_costo", "S/C"),
+                c.get("nombre_centro_costo", "SIN CENTRO DE COSTO"),
+                c["cantidad_glosas"],
+                c["facturas_afectadas"],
+                c["total_valor_glosado"],
+                c["participacion_pct"] / 100.0,
+            ]
+            for c in report.resumen_por_centro_costo
+        ]
+        cc_tot_cant = sum(c["cantidad_glosas"] for c in report.resumen_por_centro_costo)
+        cc_tot_val = round(sum(c["total_valor_glosado"] for c in report.resumen_por_centro_costo), 2)
+        write_breakdown_sheet(
+            sheet_name="Por Centro de Costos",
+            headers=["Codigo CC", "Centro de Costos", "Cantidad Glosas", "Facturas Afectadas", "Total Valor Glosado", "Participacion %"],
+            rows_data=cc_rows,
+            widths=[14, 42, 18, 18, 22, 16],
+            money_col=5,
+            pct_col=6,
+            center_cols=(1, 3, 4),
+            total_row=["TOTAL", "", cc_tot_cant, "", cc_tot_val, 1.0 if cc_tot_val > 0 else 0.0],
+        )
+
+        # Hoja 4: Top Motivos Generales
+        mot_rows = [
+            [
+                m.get("codigo_motivo", "OT"),
+                m.get("motivo_general", "OTROS"),
+                m["cantidad_glosas"],
+                m["facturas_afectadas"],
+                m["total_valor_glosado"],
+                m["participacion_pct"] / 100.0,
+            ]
+            for m in report.resumen_top_motivos
+        ]
+        mot_tot_cant = sum(m["cantidad_glosas"] for m in report.resumen_top_motivos)
+        mot_tot_val = round(sum(m["total_valor_glosado"] for m in report.resumen_top_motivos), 2)
+        write_breakdown_sheet(
+            sheet_name="Top Motivos",
+            headers=["Codigo", "Motivo General", "Cantidad Glosas", "Facturas Afectadas", "Total Valor Glosado", "Participacion %"],
+            rows_data=mot_rows,
+            widths=[14, 30, 18, 18, 22, 16],
+            money_col=5,
+            pct_col=6,
+            center_cols=(1, 3, 4),
+            total_row=["TOTAL", "", mot_tot_cant, "", mot_tot_val, 1.0 if mot_tot_val > 0 else 0.0],
+        )
+
+        # Hoja 5: Glosas por Facturador
         fac_rows = [
             [
                 f["usuario_facturador"],
@@ -1182,7 +1601,7 @@ class GlosasReportExporter:
             total_row=["TOTAL", "", fac_tot_items, "", fac_tot_val, 1.0 if fac_tot_val > 0 else 0.0],
         )
 
-        # Hoja 4: Top Conceptos de Objecion
+        # Hoja 6: Top Conceptos de Objecion
         con_rows = [
             [
                 c["codigo_concepto"],
@@ -1208,16 +1627,28 @@ class GlosasReportExporter:
             total_row=["TOTAL", "", "", con_tot_cant, "", con_tot_val, 1.0 if con_tot_val > 0 else 0.0],
         )
 
-        # Hoja 5: Detalle de Glosas
+        # Hoja 7: Detalle de Glosas
         ws_det = wb.create_sheet("Detalle de Glosas")
         det_headers = [
             "ID Glosa",
-            "Fecha",
+            "Ref. Glosa EPS",
+            "Fecha Glosa",
+            "Fecha Registro",
             "Factura",
+            "Fecha Factura",
+            "Fecha Servicio",
+            "Dias Fact-Glosa",
+            "NIT Entidad",
             "Entidad / EPS",
+            "Plan de Beneficios",
             "Codigo Glosa",
             "Concepto / Observacion",
+            "Codigo Servicio",
+            "Tipo Servicio",
             "Servicio Glosado",
+            "Codigo CUM",
+            "Codigo IUM",
+            "Cod. CC",
             "Centro de Costo",
             "Estado",
             "Valor Facturado",
@@ -1238,14 +1669,27 @@ class GlosasReportExporter:
 
         for r_idx, reg in enumerate(report.registros, start=2):
             fill = zebra_fill if (not fast_mode and r_idx % 2) else no_fill
+            dias_fg = reg.get("dias_factura_glosa")
             row_vals = [
                 reg["id_glosa"],
+                reg.get("referencia_glosa_eps", ""),
                 reg["fecha_glosa"],
+                reg.get("fecha_registro_glosa", ""),
                 reg["numero_factura"],
+                reg.get("fecha_factura", ""),
+                reg.get("fecha_servicio", ""),
+                "" if dias_fg is None else dias_fg,
+                reg.get("nit_entidad", ""),
                 reg["entidad_eps"],
+                reg.get("plan_beneficios", ""),
                 reg["codigo_glosa"],
                 reg["concepto_glosa"],
+                reg.get("codigo_servicio", ""),
+                reg.get("tipo_servicio", ""),
                 reg.get("servicio_glosado", ""),
+                reg.get("codigo_cum", ""),
+                reg.get("codigo_ium", ""),
+                reg.get("codigo_centro_costo", ""),
                 reg.get("centro_costo", ""),
                 reg["estado_glosa"],
                 reg["valor_facturado"],
@@ -1257,18 +1701,18 @@ class GlosasReportExporter:
                     c.font = body_font
                     c.fill = fill
                     c.border = border
-                if c_idx in (10, 11):
+                if c_idx in (22, 23):
                     c.number_format = "$#,##0"
                     c.alignment = right_align
-                elif c_idx in (1, 2, 5, 9):
+                elif c_idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 15, 17, 18, 19, 21):
                     c.alignment = center_align
 
-        det_widths = [14, 14, 16, 26, 14, 42, 30, 24, 14, 18, 18]
+        det_widths = [12, 15, 13, 14, 16, 13, 14, 15, 14, 28, 30, 13, 40, 16, 15, 30, 16, 18, 10, 24, 14, 18, 18]
         for c_idx, w in enumerate(det_widths, start=1):
             ws_det.column_dimensions[get_column_letter(c_idx)].width = w
         ws_det.freeze_panes = "A2"
         if report.registros:
-            ws_det.auto_filter.ref = f"A1:K{len(report.registros) + 1}"
+            ws_det.auto_filter.ref = f"A1:W{len(report.registros) + 1}"
 
         wb.save(target_path)
         logger.info("Informe Excel exportado en: %s", target_path)
@@ -1281,7 +1725,7 @@ class GlosasReportExporter:
         report: ExternalGlosasReportData,
         output_path: str | None = None,
     ) -> str:
-        """Genera resumen ejecutivo PDF con KPIs y tablas ejecutivas (Entidades, Conceptos y Facturadores)."""
+        """Genera resumen ejecutivo PDF con KPIs y 5 tablas ejecutivas."""
         target_path = output_path or self._build_default_filename(report, "pdf")
         ensure_dir(os.path.dirname(os.path.abspath(target_path)))
 
@@ -1298,11 +1742,61 @@ class GlosasReportExporter:
         def draw_page_banner(title_suffix: str = ""):
             pdf.rect(36, 536, 720, 44, fill_rgb=navy)
             pdf.text(48, 561, f"CLINICA LA CONCEPCION - INFORME EJECUTIVO DE GLOSAS{title_suffix}", size=13, bold=True, rgb=white)
+            grouping_txt = "Plan de Beneficios" if report.entity_grouping_mode == "plan" else "NIT / Entidad"
             sub = (
-                f"Periodicidad: {report.period_label}  |  Periodo: {report.fecha_desde} al {report.fecha_hasta}  |  "
-                f"Origen: {report.database_name}.{report.table_name}"
+                f"Corte: {report.period_label} ({report.fecha_desde} al {report.fecha_hasta})  |  "
+                f"Agrupacion: {grouping_txt}  |  Origen: {report.database_name}.{report.table_name}"
             )
             pdf.text(48, 545, sub, size=8.5, bold=False, rgb=(0.86, 0.92, 1.0))
+
+        def draw_table_header(y_pos: float, cols: list[tuple[str, float, float, str]]) -> float:
+            pdf.rect(36, y_pos - 4, 720, 17, fill_rgb=navy)
+            for col_title, cx, cw, align in cols:
+                tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
+                pdf.text(tx, y_pos + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
+            return y_pos - 17.0
+
+        def draw_pdf_table(
+            y_pos: float,
+            title: str,
+            page_suffix: str,
+            cols: list[tuple[str, float, float, str]],
+            rows: list[list[tuple[str, float, float, str, int]]],
+            total_row: list[tuple[str, float, float, str, int]] | None = None,
+        ) -> float:
+            if y_pos < 115.0:
+                pdf.new_page()
+                draw_page_banner(page_suffix)
+                y_pos = 510.0
+
+            pdf.text(36, y_pos, title, size=10.5, bold=True, rgb=navy)
+            y_pos -= 18.0
+            y_pos = draw_table_header(y_pos, cols)
+
+            for idx_r, row_cells in enumerate(rows):
+                if y_pos < 52.0:
+                    pdf.new_page()
+                    draw_page_banner(page_suffix)
+                    y_pos = draw_table_header(510.0, cols)
+                if idx_r % 2 == 1:
+                    pdf.rect(36, y_pos - 4, 720, 15, fill_rgb=zebra_bg)
+                for val_txt, cx, cw, align, max_c in row_cells:
+                    tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
+                    pdf.text(tx, y_pos + 1, val_txt, size=7.8, rgb=slate_dark, align=align, max_chars=max_c)
+                y_pos -= 15.0
+
+            if total_row:
+                if y_pos < 52.0:
+                    pdf.new_page()
+                    draw_page_banner(page_suffix)
+                    y_pos = 510.0
+                pdf.rect(36, y_pos - 4, 720, 16, fill_rgb=total_bg)
+                for val_txt, cx, cw, align, max_c in total_row:
+                    tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
+                    pdf.text(tx, y_pos + 1, val_txt, size=8.0, bold=True, rgb=slate_dark, align=align, max_chars=max_c)
+                y_pos -= 16.0
+
+            return y_pos - 18.0
 
         draw_page_banner()
 
@@ -1324,66 +1818,92 @@ class GlosasReportExporter:
             pdf.text(cx + 8, kpi_y + 22, val, size=12.0, bold=True, rgb=slate_dark)
             pdf.text(cx + 8, kpi_y + 8, sub_lbl, size=7.5, bold=False, rgb=slate_muted)
 
-        # TABLA 1: Resumen por Entidad / EPS (Top 10)
         y_cursor = 446.0
-        pdf.text(36, y_cursor, "Tabla 1. Resumen por Entidad / EPS (Top 10)", size=10.5, bold=True, rgb=navy)
-        y_cursor -= 18.0
 
-        sum_cols = [
-            ("Entidad / EPS", 36, 210, "left"),
-            ("Cantidad Glosas", 250, 90, "center"),
-            ("Facturas", 345, 70, "center"),
-            ("Valor Facturado", 420, 115, "right"),
-            ("Valor Glosado", 540, 115, "right"),
-            ("Participacion", 660, 86, "right"),
+        # TABLA 1: Resumen por Entidad (NIT / Nombre) o Plan de Beneficios
+        t1_title = (
+            "Tabla 1. Resumen por Plan de Beneficios (Top 10)"
+            if report.entity_grouping_mode == "plan"
+            else "Tabla 1. Resumen por Entidad / EPS - NIT (Top 10)"
+        )
+        t1_cols = [
+            ("NIT", 36, 70, "center"),
+            ("Plan de Beneficios" if report.entity_grouping_mode == "plan" else "Entidad / EPS", 110, 196, "left"),
+            ("Glosas", 310, 62, "center"),
+            ("Facturas", 376, 62, "center"),
+            ("Valor Facturado", 442, 108, "right"),
+            ("Valor Glosado", 554, 108, "right"),
+            ("Particip.", 666, 80, "right"),
         ]
-        pdf.rect(36, y_cursor - 4, 720, 17, fill_rgb=navy)
-        for col_title, col_x, col_w, align in sum_cols:
-            tx = col_x + 6 if align == "left" else (col_x + col_w / 2 if align == "center" else col_x + col_w - 6)
-            pdf.text(tx, y_cursor + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
-        y_cursor -= 17.0
-
-        for idx_ent, ent in enumerate(report.resumen_por_entidad[:10]):
-            if idx_ent % 2 == 1:
-                pdf.rect(36, y_cursor - 4, 720, 15, fill_rgb=zebra_bg)
-            row_vals = [
-                (ent["entidad"], 36, 210, "left", 36),
-                (str(ent["cantidad_glosas"]), 250, 90, "center", 12),
-                (str(ent["facturas_unicas"]), 345, 70, "center", 12),
-                (_format_money_cop(ent["valor_facturado"]), 420, 115, "right", 18),
-                (_format_money_cop(ent["valor_glosado"]), 540, 115, "right", 18),
-                (f"{ent['participacion_pct']:.1f}%", 660, 86, "right", 10),
+        t1_rows = [
+            [
+                (ent.get("nit") or "-", 36, 70, "center", 14),
+                (ent["entidad"], 110, 196, "left", 34),
+                (str(ent["cantidad_glosas"]), 310, 62, "center", 10),
+                (str(ent["facturas_unicas"]), 376, 62, "center", 10),
+                (_format_money_cop(ent["valor_facturado"]), 442, 108, "right", 17),
+                (_format_money_cop(ent["valor_glosado"]), 554, 108, "right", 17),
+                (f"{ent['participacion_pct']:.1f}%", 666, 80, "right", 10),
             ]
-            for val_txt, col_x, col_w, align, max_c in row_vals:
-                tx = col_x + 6 if align == "left" else (col_x + col_w / 2 if align == "center" else col_x + col_w - 6)
-                pdf.text(tx, y_cursor + 1, val_txt, size=7.8, rgb=slate_dark, align=align, max_chars=max_c)
-            y_cursor -= 15.0
-
-        # Fila TOTAL GENERAL Tabla 1
-        pdf.rect(36, y_cursor - 4, 720, 16, fill_rgb=total_bg)
-        tot_ent_vals = [
-            ("TOTAL GENERAL", 36, 210, "left", 25),
-            (str(report.total_glosas), 250, 90, "center", 12),
-            (str(report.total_facturas), 345, 70, "center", 12),
-            (_format_money_cop(report.valor_total_facturado), 420, 115, "right", 18),
-            (_format_money_cop(report.valor_total_glosado), 540, 115, "right", 18),
-            ("100.0%" if report.total_glosas > 0 else "0.0%", 660, 86, "right", 10),
+            for ent in report.resumen_por_entidad[:10]
         ]
-        for val_txt, col_x, col_w, align, max_c in tot_ent_vals:
-            tx = col_x + 6 if align == "left" else (col_x + col_w / 2 if align == "center" else col_x + col_w - 6)
-            pdf.text(tx, y_cursor + 1, val_txt, size=8.0, bold=True, rgb=slate_dark, align=align, max_chars=max_c)
-        y_cursor -= 24.0
+        t1_total = [
+            ("", 36, 70, "center", 10),
+            ("TOTAL GENERAL", 110, 196, "left", 25),
+            (str(report.total_glosas), 310, 62, "center", 10),
+            (str(report.total_facturas), 376, 62, "center", 10),
+            (_format_money_cop(report.valor_total_facturado), 442, 108, "right", 17),
+            (_format_money_cop(report.valor_total_glosado), 554, 108, "right", 17),
+            ("100.0%" if report.total_glosas > 0 else "0.0%", 666, 80, "right", 10),
+        ]
+        y_cursor = draw_pdf_table(y_cursor, t1_title, " (Entidades)", t1_cols, t1_rows, total_row=t1_total)
 
-        # TABLA 2: Top Conceptos de Objecion (Top 10)
-        if y_cursor < 140.0:
-            pdf.new_page()
-            draw_page_banner(" (Conceptos)")
-            y_cursor = 510.0
+        # TABLA 2: Top Motivos Generales
+        t2_cols = [
+            ("Codigo", 36, 64, "center"),
+            ("Motivo General", 104, 290, "left"),
+            ("Cantidad Glosas", 398, 92, "center"),
+            ("Facturas", 494, 72, "center"),
+            ("Valor Glosado", 570, 110, "right"),
+            ("% Valor", 684, 62, "right"),
+        ]
+        t2_rows = [
+            [
+                (m.get("codigo_motivo", ""), 36, 64, "center", 8),
+                (m.get("motivo_general", ""), 104, 290, "left", 42),
+                (str(m.get("cantidad_glosas", 0)), 398, 92, "center", 10),
+                (str(m.get("facturas_afectadas", 0)), 494, 72, "center", 10),
+                (_format_money_cop(m.get("total_valor_glosado", 0.0)), 570, 110, "right", 17),
+                (f"{float(m.get('participacion_pct') or 0.0):.1f}%", 684, 62, "right", 8),
+            ]
+            for m in report.resumen_top_motivos[:10]
+        ]
+        y_cursor = draw_pdf_table(y_cursor, "Tabla 2. Top Motivos Generales de Glosa", " (Motivos)", t2_cols, t2_rows)
 
-        pdf.text(36, y_cursor, "Tabla 2. Top Conceptos de Objecion (Top 10)", size=10.5, bold=True, rgb=navy)
-        y_cursor -= 18.0
+        # TABLA 3: Por Centro de Costos
+        t3_cols = [
+            ("Codigo", 36, 70, "center"),
+            ("Centro de Costos", 110, 284, "left"),
+            ("Cantidad Glosas", 398, 92, "center"),
+            ("Facturas", 494, 72, "center"),
+            ("Valor Glosado", 570, 110, "right"),
+            ("% Valor", 684, 62, "right"),
+        ]
+        t3_rows = [
+            [
+                (cc.get("codigo_centro_costo", "S/C"), 36, 70, "center", 10),
+                (cc.get("nombre_centro_costo", ""), 110, 284, "left", 46),
+                (str(cc.get("cantidad_glosas", 0)), 398, 92, "center", 10),
+                (str(cc.get("facturas_afectadas", 0)), 494, 72, "center", 10),
+                (_format_money_cop(cc.get("total_valor_glosado", 0.0)), 570, 110, "right", 17),
+                (f"{float(cc.get('participacion_pct') or 0.0):.1f}%", 684, 62, "right", 8),
+            ]
+            for cc in report.resumen_por_centro_costo[:10]
+        ]
+        y_cursor = draw_pdf_table(y_cursor, "Tabla 3. Glosas por Centro de Costos (Top 10)", " (Centros Costo)", t3_cols, t3_rows)
 
-        con_cols = [
+        # TABLA 4: Top Conceptos de Objecion
+        t4_cols = [
             ("Codigo", 36, 56, "center"),
             ("Concepto de Objecion", 96, 300, "left"),
             ("Clase", 400, 80, "center"),
@@ -1392,27 +1912,8 @@ class GlosasReportExporter:
             ("Valor Glosado", 608, 92, "right"),
             ("% Valor", 704, 52, "right"),
         ]
-        pdf.rect(36, y_cursor - 4, 720, 17, fill_rgb=navy)
-        for col_title, cx, cw, align in con_cols:
-            tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-            pdf.text(tx, y_cursor + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
-        y_cursor -= 17.0
-
-        for idx_c, con in enumerate(report.resumen_top_conceptos[:10]):
-            if y_cursor < 52.0:
-                pdf.new_page()
-                draw_page_banner(" (Conceptos)")
-                y_cursor = 510.0
-                pdf.rect(36, y_cursor - 4, 720, 17, fill_rgb=navy)
-                for col_title, cx, cw, align in con_cols:
-                    tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-                    pdf.text(tx, y_cursor + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
-                y_cursor -= 17.0
-
-            if idx_c % 2 == 1:
-                pdf.rect(36, y_cursor - 4, 720, 15, fill_rgb=zebra_bg)
-
-            row_c = [
+        t4_rows = [
+            [
                 (con.get("codigo_concepto", ""), 36, 56, "center", 10),
                 (con.get("nombre_concepto", ""), 96, 300, "left", 58),
                 (con.get("clase_objecion", ""), 400, 80, "center", 14),
@@ -1421,22 +1922,12 @@ class GlosasReportExporter:
                 (_format_money_cop(con.get("total_valor_glosado", 0.0)), 608, 92, "right", 16),
                 (f"{float(con.get('participacion_pct') or 0.0):.1f}%", 704, 52, "right", 8),
             ]
-            for val_txt, cx, cw, align, max_c in row_c:
-                tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-                pdf.text(tx, y_cursor + 1, val_txt, size=7.8, rgb=slate_dark, align=align, max_chars=max_c)
-            y_cursor -= 15.0
+            for con in report.resumen_top_conceptos[:10]
+        ]
+        y_cursor = draw_pdf_table(y_cursor, "Tabla 4. Top Conceptos de Objecion (Top 10)", " (Conceptos)", t4_cols, t4_rows)
 
-        # TABLA 3: Glosas por Facturador (Top 10)
-        y_cursor -= 22.0
-        if y_cursor < 140.0:
-            pdf.new_page()
-            draw_page_banner(" (Facturadores)")
-            y_cursor = 510.0
-
-        pdf.text(36, y_cursor, "Tabla 3. Glosas por Facturador (Top 10)", size=10.5, bold=True, rgb=navy)
-        y_cursor -= 18.0
-
-        fac_cols = [
+        # TABLA 5: Glosas por Facturador
+        t5_cols = [
             ("Usuario", 36, 90, "left"),
             ("Nombre Facturador", 130, 250, "left"),
             ("Items Glosados", 384, 82, "center"),
@@ -1444,27 +1935,8 @@ class GlosasReportExporter:
             ("Valor Glosado", 546, 120, "right"),
             ("% Valor", 670, 86, "right"),
         ]
-        pdf.rect(36, y_cursor - 4, 720, 17, fill_rgb=navy)
-        for col_title, cx, cw, align in fac_cols:
-            tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-            pdf.text(tx, y_cursor + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
-        y_cursor -= 17.0
-
-        for idx_f, fac in enumerate(report.resumen_por_facturador[:10]):
-            if y_cursor < 52.0:
-                pdf.new_page()
-                draw_page_banner(" (Facturadores)")
-                y_cursor = 510.0
-                pdf.rect(36, y_cursor - 4, 720, 17, fill_rgb=navy)
-                for col_title, cx, cw, align in fac_cols:
-                    tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-                    pdf.text(tx, y_cursor + 2, col_title, size=8.0, bold=True, rgb=white, align=align)
-                y_cursor -= 17.0
-
-            if idx_f % 2 == 1:
-                pdf.rect(36, y_cursor - 4, 720, 15, fill_rgb=zebra_bg)
-
-            row_f = [
+        t5_rows = [
+            [
                 (fac.get("usuario_facturador", ""), 36, 90, "left", 14),
                 (fac.get("nombre_facturador", ""), 130, 250, "left", 44),
                 (str(fac.get("cantidad_items_glosados", 0)), 384, 82, "center", 10),
@@ -1472,10 +1944,9 @@ class GlosasReportExporter:
                 (_format_money_cop(fac.get("total_valor_glosado", 0.0)), 546, 120, "right", 18),
                 (f"{float(fac.get('participacion_pct') or 0.0):.1f}%", 670, 86, "right", 8),
             ]
-            for val_txt, cx, cw, align, max_c in row_f:
-                tx = cx + 6 if align == "left" else (cx + cw / 2 if align == "center" else cx + cw - 6)
-                pdf.text(tx, y_cursor + 1, val_txt, size=7.8, rgb=slate_dark, align=align, max_chars=max_c)
-            y_cursor -= 15.0
+            for fac in report.resumen_por_facturador[:10]
+        ]
+        y_cursor = draw_pdf_table(y_cursor, "Tabla 5. Glosas por Facturador (Top 10)", " (Facturadores)", t5_cols, t5_rows)
 
         # Nota al pie indicando Excel completo
         if y_cursor < 44.0:
@@ -1484,9 +1955,9 @@ class GlosasReportExporter:
             y_cursor = 510.0
         pdf.text(
             36,
-            y_cursor - 6,
-            "Resumen ejecutivo (Entidades, Conceptos y Facturadores). Para consultar Glosas por Servicio y el detalle completo, abra el archivo Excel.",
-            size=8.0,
+            y_cursor - 4,
+            "Resumen ejecutivo (Entidades, Top Motivos, Centros de Costo, Conceptos y Facturadores). Para ver Glosas por Servicio (codigos/CUM/IUM) y el detalle completo, abra el archivo Excel.",
+            size=7.8,
             bold=True,
             rgb=slate_muted,
         )

@@ -18,6 +18,7 @@ from app.service.glosas_report_exporter import (
     GlosasReportExporter,
     PeriodRangeCalculator,
     _to_float,
+    classify_motivo_general,
 )
 from app.ui.views.analytics_dashboard_view import AnalyticsDashboardView
 from app.ui.views.glosas_report_tab_view import GlosasReportTabView
@@ -197,47 +198,83 @@ class TestExternalGlosasReportService:
         fake_cursor = MagicMock()
         fake_cursor.description = [
             ("NumeroGlosaInterno",),
-            ("FechaGlosa",),
+            ("ReferenciaGlosaEPS",),
             ("NumeroFactura",),
+            ("FechaFactura",),
+            ("FechaServicio",),
+            ("FechaGlosa",),
+            ("FechaRegistroGlosa",),
+            ("DiasEntreFacturaYGlosa",),
+            ("NitEntidad",),
             ("Entidad",),
+            ("PlanBeneficios",),
             ("CodigoMotivoGlosa",),
             ("MotivoGlosa",),
             ("ObservacionDetalle",),
             ("ObservacionGeneral",),
             ("ValorFacturado",),
             ("ValorGlosado",),
+            ("CodigoServicio",),
+            ("TipoServicio",),
             ("ServicioGlosado",),
+            ("CodigoCUM",),
+            ("CodigoIUM",),
+            ("CodigoCentroCosto",),
             ("NombreCentroCosto",),
             ("EstadoGlosa",),
         ]
         fake_cursor.fetchall.return_value = [
             (
                 227964,
-                datetime(2026, 10, 13, 0, 0),
+                "EPS-RAD-901",
                 "FC0000815852",
-                "SAVIA SALUD EPS",
+                datetime(2026, 9, 25, 10, 0),
+                datetime(2026, 9, 20, 8, 30),
+                datetime(2026, 10, 13, 0, 0),
+                datetime(2026, 10, 14, 9, 15),
+                18,
+                "800251440",
+                "ENTIDAD PROMOTORA DE SALUD SANITAS S A S",
+                "SANITAS CONTRIBUTIVO",
                 "TA0201",
                 "Diferencia de tarifa",
                 "Se objeta diferencia\r\nde tarifa",
                 "REG, GLOSA SEGUN RAD",
                 Decimal("19233090.0000"),
                 Decimal("15224.0000"),
-                "CUIDADO INTRAHOSPITALARIO",
+                "020007947-01",
+                "Medicamento",
+                "OCTREOTIDA 0.1MG/1ML",
+                "20007947-2",
+                "1O104800",
+                "0502",
                 "HOSPITALIZACION PISO DOS",
                 "CONFIRMADA",
             ),
             (
                 227964,
-                datetime(2026, 10, 13, 0, 0),
+                "",
                 "FC0000815852",
-                "SAVIA SALUD EPS",
+                datetime(2026, 9, 25, 10, 0),
+                datetime(2026, 9, 22, 14, 0),
+                datetime(2026, 10, 13, 0, 0),
+                datetime(2026, 10, 14, 9, 15),
+                18,
+                "800251440",
+                "ENTIDAD PROMOTORA DE SALUD SANITAS S A S",
+                "SANITAS SUBSIDIADO",
                 "FA0101",
                 "Cantidad facturada",
                 "No facturable",
                 "REG, GLOSA SEGUN RAD",
                 Decimal("19233090.0000"),
                 Decimal("69300.0000"),
+                "912002",
+                "Procedimiento",
                 "TERAPIA TRANSFUSIONAL",
+                "",
+                "0",
+                "0901",
                 "SERVICIO TRANSFUSIONAL",
                 "CONFIRMADA",
             ),
@@ -255,16 +292,22 @@ class TestExternalGlosasReportService:
                 username="user_dev",
                 password="secret_for_unit_test",
             )
-            records = provider.fetch_records("2026-10-01", "2026-10-31", entidad_filter="SAVIA")
+            records = provider.fetch_records(
+                "2026-10-01",
+                "2026-10-31",
+                entidad_filter="NIT:800251440",
+                group_by_entity="entidad",
+            )
 
             executed_sql, executed_params = fake_cursor.execute.call_args[0]
             assert "TOP 10" not in executed_sql.upper()
             assert "WITH (NOLOCK)" in executed_sql
             assert "rec.CROFECOBJ >= ?" in executed_sql
             assert "rec.CROFECOBJ < ?" in executed_sql
+            assert "TERNUMDOC" in executed_sql
             assert executed_params[0] == datetime(2026, 10, 1, 0, 0)
             assert executed_params[1] == datetime(2026, 11, 1, 0, 0)  # inclusive hasta + 1 dia
-            assert executed_params[2] == "%SAVIA%"
+            assert executed_params[2] == "800251440"
             fake_conn.close.assert_called_once()
 
         schema = ExternalTableSchema(
@@ -278,15 +321,26 @@ class TestExternalGlosasReportService:
         assert rep.total_facturas == 1
         assert rep.valor_total_facturado == 19233090.0
         assert rep.valor_total_glosado == 84524.0
-        assert rep.registros[0]["servicio_glosado"] != ""
-        assert rep.registros[0]["centro_costo"] != ""
+        assert rep.resumen_por_entidad[0]["nit"] == "800251440"
+        assert rep.resumen_por_entidad[0]["planes_beneficios"] == 2
+        assert rep.registros[0]["codigo_cum"] == "20007947-2"
+        assert rep.registros[0]["codigo_ium"] == "1O104800"
+        assert rep.registros[0]["referencia_glosa_eps"] == "EPS-RAD-901"
+        assert rep.registros[0]["fecha_factura"] == "2026-09-25"
+        assert rep.registros[0]["fecha_servicio"] == "2026-09-20"
+        assert rep.registros[0]["fecha_registro_glosa"] == "2026-10-14"
+        assert rep.registros[0]["dias_factura_glosa"] == 18
+        assert rep.registros[0]["codigo_centro_costo"] == "0502"
+        assert rep.registros[1]["codigo_ium"] == ""  # Procedimiento no debe tener IUM
 
     def test_dgh_sql_provider_fetch_breakdowns(self):
         fake_cursor = MagicMock()
         fake_cursor.fetchall.side_effect = [
-            [("HABITACION BIPERSONAL", 49, 40, Decimal("54775700.0000"))],
+            [("020007947-01", "OCTREOTIDA 0.1MG", "Medicamento", "20007947-2", "1O104800", 49, 40, Decimal("54775700.0000"))],
             [("1103114921", "CARLOS MAYORIANO", 3164, 60, Decimal("349474372.0000"))],
             [("TA0201", "Diferencia tarifa", "Administrativo", 4631, 399, Decimal("307047334.0000"))],
+            [("0800", "UCI ADULTOS", 2072, 65, Decimal("227132350.0000"))],
+            [("TA", 4631, 399, Decimal("307047334.0000"))],
         ]
         fake_conn = MagicMock()
         fake_conn.cursor.return_value = fake_cursor
@@ -303,7 +357,7 @@ class TestExternalGlosasReportService:
             )
             bd = provider.fetch_breakdowns("2026-10-01", "2026-10-31")
 
-            assert fake_cursor.execute.call_count == 3
+            assert fake_cursor.execute.call_count == 5
             for call in fake_cursor.execute.call_args_list:
                 sql_txt, sql_params = call[0]
                 assert "rec.CROFECOBJ >= ?" in sql_txt
@@ -311,9 +365,96 @@ class TestExternalGlosasReportService:
                 assert sql_params == [datetime(2026, 10, 1, 0, 0), datetime(2026, 11, 1, 0, 0)]
             fake_conn.close.assert_called_once()
 
-        assert bd["por_servicio"][0]["servicio_glosado"] == "HABITACION BIPERSONAL"
+        assert bd["por_servicio"][0]["codigo_servicio"] == "020007947-01"
+        assert bd["por_servicio"][0]["tipo_servicio"] == "Medicamento"
+        assert bd["por_servicio"][0]["codigo_cum"] == "20007947-2"
+        assert bd["por_servicio"][0]["codigo_ium"] == "1O104800"
         assert bd["por_facturador"][0]["nombre_facturador"] == "CARLOS MAYORIANO"
         assert bd["top_conceptos"][0]["clase_objecion"] == "Administrativo"
+        assert bd["por_centro_costo"][0]["nombre_centro_costo"] == "UCI ADULTOS"
+        assert bd["top_motivos"][0]["codigo_motivo"] == "TA"
+        assert bd["top_motivos"][0]["motivo_general"] == "TARIFAS"
+
+    def test_entity_grouping_by_nit_vs_plan(self):
+        records = [
+            {
+                "id_glosa": "1",
+                "fecha_glosa": "2026-10-10",
+                "numero_factura": "FC001",
+                "nit_entidad": "806008394",
+                "entidad_eps": "ASOCIACION MUTUAL SER EPS-S",
+                "plan_beneficios": "MUTUAL SER SUBSIDIADO",
+                "codigo_glosa": "TA0101",
+                "concepto_glosa": "Tarifa",
+                "valor_facturado": 1000000.0,
+                "valor_glosado": 100000.0,
+            },
+            {
+                "id_glosa": "2",
+                "fecha_glosa": "2026-10-11",
+                "numero_factura": "FC002",
+                "nit_entidad": "806008394",
+                "entidad_eps": "ASOCIACION MUTUAL SER EPS-S",
+                "plan_beneficios": "MUTUAL SER CONTRIBUTIVO",
+                "codigo_glosa": "AU0101",
+                "concepto_glosa": "Autorizacion",
+                "valor_facturado": 2000000.0,
+                "valor_glosado": 250000.0,
+            },
+        ]
+        svc = ExternalGlosasReportService()
+        rep_nit = svc.build_report_from_records(
+            records, "MENSUAL", "2026-10-01", "2026-10-31", group_by_entity="entidad"
+        )
+        assert len(rep_nit.resumen_por_entidad) == 1
+        assert rep_nit.resumen_por_entidad[0]["nit"] == "806008394"
+        assert rep_nit.resumen_por_entidad[0]["planes_beneficios"] == 2
+        assert rep_nit.resumen_por_entidad[0]["valor_facturado"] == 3000000.0
+
+        rep_plan = svc.build_report_from_records(
+            records, "MENSUAL", "2026-10-01", "2026-10-31", group_by_entity="plan"
+        )
+        assert len(rep_plan.resumen_por_entidad) == 2
+        # El catálogo para el select siempre agrupa por NIT aunque la vista esté por plan
+        assert len(rep_plan.entidades_catalogo_nit) == 1
+        assert rep_plan.entidades_catalogo_nit[0]["nit"] == "806008394"
+        assert rep_plan.entidades_catalogo_nit[0]["filter_key"] == "NIT:806008394"
+
+        rep_plan_by_nit = svc.build_report_from_records(
+            records,
+            "MENSUAL",
+            "2026-10-01",
+            "2026-10-31",
+            entidad_filter="NIT:806008394",
+            group_by_entity="plan",
+        )
+        assert rep_plan_by_nit.total_glosas == 2
+        assert len(rep_plan_by_nit.resumen_por_entidad) == 2
+
+        rep_plan_filtered = svc.build_report_from_records(
+            records,
+            "MENSUAL",
+            "2026-10-01",
+            "2026-10-31",
+            entidad_filter="SUBSIDIADO",
+            group_by_entity="plan",
+        )
+        assert rep_plan_filtered.total_glosas == 1
+        assert rep_plan_filtered.registros[0]["plan_beneficios"] == "MUTUAL SER SUBSIDIADO"
+
+    def test_top_motivos_general_classification(self):
+        assert classify_motivo_general("AU0101") == ("AU", "AUTORIZACIONES")
+        assert classify_motivo_general("TA0201") == ("TA", "TARIFAS")
+        assert classify_motivo_general("SO4801") == ("SO", "SOPORTES")
+        assert classify_motivo_general("CO0101") == ("CO", "COBERTURA")
+        assert classify_motivo_general("CL0101") == ("CL", "CALIDAD")
+        assert classify_motivo_general("FA0105") == ("FA", "FACTURACIÓN")
+        assert classify_motivo_general("101") == ("FA", "FACTURACIÓN")
+        assert classify_motivo_general("201") == ("TA", "TARIFAS")
+        assert classify_motivo_general("301") == ("SO", "SOPORTES")
+        assert classify_motivo_general("401") == ("AU", "AUTORIZACIONES")
+        assert classify_motivo_general("501") == ("CO", "COBERTURA")
+        assert classify_motivo_general("601") == ("CL", "CALIDAD")
 
 
 class TestGlosasReportExporter:
@@ -340,8 +481,33 @@ class TestGlosasReportExporter:
 
         breakdowns = {
             "por_servicio": [
-                {"servicio_glosado": "CONSULTA EXTERNA", "cantidad_glosas": 22, "facturas_afectadas": 22, "total_valor_glosado": 4400000.0},
-                {"servicio_glosado": "URGENCIAS", "cantidad_glosas": 23, "facturas_afectadas": 23, "total_valor_glosado": 4600000.0},
+                {
+                    "codigo_servicio": "890201",
+                    "servicio_glosado": "CONSULTA EXTERNA",
+                    "tipo_servicio": "Consulta",
+                    "codigo_cum": "",
+                    "codigo_ium": "",
+                    "cantidad_glosas": 22,
+                    "facturas_afectadas": 22,
+                    "total_valor_glosado": 4400000.0,
+                },
+                {
+                    "codigo_servicio": "020007947-01",
+                    "servicio_glosado": "OCTREOTIDA 0.1MG",
+                    "tipo_servicio": "Medicamento",
+                    "codigo_cum": "20007947-2",
+                    "codigo_ium": "1O104800",
+                    "cantidad_glosas": 23,
+                    "facturas_afectadas": 23,
+                    "total_valor_glosado": 4600000.0,
+                },
+            ],
+            "por_centro_costo": [
+                {"codigo_centro_costo": "0800", "nombre_centro_costo": "UCI ADULTOS", "cantidad_glosas": 45, "facturas_afectadas": 45, "total_valor_glosado": 9000000.0},
+            ],
+            "top_motivos": [
+                {"codigo_motivo": "TA", "motivo_general": "TARIFAS", "cantidad_glosas": 22, "facturas_afectadas": 22, "total_valor_glosado": 4400000.0},
+                {"codigo_motivo": "SO", "motivo_general": "SOPORTES", "cantidad_glosas": 23, "facturas_afectadas": 23, "total_valor_glosado": 4600000.0},
             ],
             "por_facturador": [
                 {"usuario_facturador": "U101", "nombre_facturador": "ANA PEREZ", "cantidad_items_glosados": 45, "facturas_glosadas": 45, "total_valor_glosado": 9000000.0},
@@ -362,13 +528,15 @@ class TestGlosasReportExporter:
 
         exporter = GlosasReportExporter(output_dir=str(tmp_path))
 
-        # 1. Excel completo (5 hojas)
+        # 1. Excel completo (7 hojas)
         xlsx_path = exporter.export_to_excel(report)
         assert Path(xlsx_path).exists()
         wb = openpyxl.load_workbook(xlsx_path)
         assert wb.sheetnames == [
             "Resumen del Informe",
             "Glosas por Servicio",
+            "Por Centro de Costos",
+            "Top Motivos",
             "Glosas por Facturador",
             "Top Conceptos Objecion",
             "Detalle de Glosas",
@@ -376,16 +544,35 @@ class TestGlosasReportExporter:
         ws_res = wb["Resumen del Informe"]
         assert ws_res["B2"].value == "Trimestral"
         assert ws_res["A8"].value == 45
-        assert wb["Glosas por Servicio"]["A2"].value == "URGENCIAS"
+        ws_srv = wb["Glosas por Servicio"]
+        srv_headers = [ws_srv.cell(1, c).value for c in range(1, 10)]
+        assert srv_headers[:5] == ["Codigo Servicio", "Tipo", "Servicio Glosado", "Codigo CUM", "Codigo IUM"]
+        assert ws_srv["B2"].value == "Medicamento"
+        assert ws_srv["D2"].value == "20007947-2"
+        assert ws_srv["E2"].value == "1O104800"
+        assert wb["Por Centro de Costos"]["B2"].value == "UCI ADULTOS"
+        assert wb["Top Motivos"]["A2"].value == "SO"
+        assert wb["Top Motivos"]["B2"].value == "SOPORTES"
         assert wb["Glosas por Facturador"]["B2"].value == "ANA PEREZ"
         assert wb["Top Conceptos Objecion"]["C2"].value == "Asistencial"
         ws_det = wb["Detalle de Glosas"]
         assert ws_det.max_row == 46  # 1 cabecera + 45 registros
-        headers = [ws_det.cell(1, c).value for c in range(1, 12)]
+        headers = [ws_det.cell(1, c).value for c in range(1, 24)]
+        assert "Ref. Glosa EPS" in headers
+        assert "Fecha Factura" in headers
+        assert "Fecha Servicio" in headers
+        assert "Fecha Registro" in headers
+        assert "Dias Fact-Glosa" in headers
+        assert "Cod. CC" in headers
+        assert "NIT Entidad" in headers
+        assert "Plan de Beneficios" in headers
+        assert "Tipo Servicio" in headers
+        assert "Codigo CUM" in headers
+        assert "Codigo IUM" in headers
         assert "Servicio Glosado" in headers
         assert "Centro de Costo" in headers
 
-        # 2. PDF resumen ejecutivo (Entidades, Conceptos y Facturadores; sin detalle individual)
+        # 2. PDF resumen ejecutivo (5 tablas; sin detalle individual)
         pdf_path = exporter.export_to_pdf(report)
         pdf_file = Path(pdf_path)
         assert pdf_file.exists()
@@ -395,11 +582,14 @@ class TestGlosasReportExporter:
         reader = PdfReader(str(pdf_file))
         full_text = "\n".join(p.extract_text() or "" for p in reader.pages)
         assert "CLINICA LA CONCEPCION" in full_text
-        assert "Tabla 1. Resumen por Entidad / EPS" in full_text
-        assert "Tabla 2. Top Conceptos de Objecion" in full_text
-        assert "Tabla 3. Glosas por Facturador" in full_text
+        assert "Tabla 1. Resumen por Entidad" in full_text
+        assert "Tabla 2. Top Motivos Generales de Glosa" in full_text
+        assert "Tabla 3. Glosas por Centro de Costos" in full_text
+        assert "Tabla 4. Top Conceptos de Objecion" in full_text
+        assert "Tabla 5. Glosas por Facturador" in full_text
+        assert "UCI ADULTOS" in full_text
+        assert "SOPORTES" in full_text
         assert "ANA PEREZ" in full_text
-        assert "Resumen ejecutivo (Entidades, Conceptos y Facturadores)" in full_text
         assert "FC00001001" not in full_text  # El detalle no se vuelca en PDF
 
     def test_pdf_remains_compact_summary_with_many_records(self, tmp_path: Path):
@@ -409,9 +599,11 @@ class TestGlosasReportExporter:
                 "id_glosa": f"G-{idx:04d}",
                 "fecha_glosa": "2026-10-10",
                 "numero_factura": f"FC{idx:05d}",
+                "nit_entidad": f"900{idx % 18:06d}",
                 "entidad_eps": f"ENTIDAD_{idx % 18}",
                 "codigo_glosa": f"C{idx % 15:02d}",
                 "concepto_glosa": f"Concepto {idx % 15}",
+                "centro_costo": f"CC_{idx % 8}",
                 "usuario_auditor": f"FACTURADOR_{idx % 12}",
                 "estado_glosa": "CONFIRMADA",
                 "valor_facturado": 100000.0,
@@ -428,11 +620,13 @@ class TestGlosasReportExporter:
         exporter = GlosasReportExporter(output_dir=str(tmp_path))
         pdf_path = exporter.export_to_pdf(report)
         reader = PdfReader(pdf_path)
-        assert len(reader.pages) <= 2
+        assert len(reader.pages) <= 3
         full_text = "\n".join(p.extract_text() or "" for p in reader.pages)
-        assert "Tabla 1. Resumen por Entidad / EPS" in full_text
-        assert "Tabla 2. Top Conceptos de Objecion" in full_text
-        assert "Tabla 3. Glosas por Facturador" in full_text
+        assert "Tabla 1. Resumen por Entidad" in full_text
+        assert "Tabla 2. Top Motivos Generales de Glosa" in full_text
+        assert "Tabla 3. Glosas por Centro de Costos" in full_text
+        assert "Tabla 4. Top Conceptos de Objecion" in full_text
+        assert "Tabla 5. Glosas por Facturador" in full_text
         assert "FC00500" not in full_text
 
 
@@ -536,11 +730,19 @@ class TestDashboardReportTabIntegration:
         assert len(filtered) == 1
         assert filtered[0]["codigo_glosa"] == "TA0201"
 
-        # Cambiar entre sub-vistas (servicios, facturadores, conceptos)
+        # Cambiar entre sub-vistas (servicios, centros_costo, motivos, facturadores, conceptos)
         tab_view._search_field.value = ""
         tab_view._search_query = ""
         tab_view._set_subview("servicios")
         assert tab_view._active_subview == "servicios"
+        assert len(tab_view._get_filtered_subview_items()) >= 1
+
+        tab_view._set_subview("centros_costo")
+        assert tab_view._active_subview == "centros_costo"
+        assert len(tab_view._get_filtered_subview_items()) >= 1
+
+        tab_view._set_subview("motivos")
+        assert tab_view._active_subview == "motivos"
         assert len(tab_view._get_filtered_subview_items()) >= 1
 
         tab_view._set_subview("facturadores")
@@ -550,3 +752,45 @@ class TestDashboardReportTabIntegration:
         tab_view._set_subview("conceptos")
         assert tab_view._active_subview == "conceptos"
         assert len(tab_view._get_filtered_subview_items()) == 2
+
+        # Filtros locales de tabla (Clasificacion, Estado, Motivo, Clase)
+        tab_view._set_subview("detalle")
+        tab_view._estado_filter.value = "CONFIRMADA"
+        assert len(tab_view._get_filtered_registros()) == 120
+        tab_view._motivo_filter.value = "TA"
+        assert len(tab_view._get_filtered_registros()) == 1  # Solo id 77 tiene TA0201
+
+        tab_view._clear_table_filters()
+        assert len(tab_view._get_filtered_registros()) == 120
+
+        # Probar filtro por clasificacion (Medicamento) en modo offline con los 6 tipos
+        tab_offline = GlosasReportTabView(page=mock_page, report_service=ExternalGlosasReportService(), exporter=exporter)
+        tab_offline.ensure_loaded(sync=True)
+        tab_offline._set_subview("servicios")
+        tab_offline._tipo_servicio_filter.value = "Medicamento"
+        med_servicios = tab_offline._get_filtered_subview_items()
+        assert len(med_servicios) == 2
+        assert all(s["tipo_servicio"] == "Medicamento" for s in med_servicios)
+
+        tab_offline._set_subview("motivos")
+        tab_offline._motivo_filter.value = "AU"
+        assert len(tab_offline._get_filtered_subview_items()) == 1
+
+        tab_offline._set_subview("conceptos")
+        tab_offline._clase_concepto_filter.value = "Ninguno"
+        assert len(tab_offline._get_filtered_subview_items()) >= 1
+        tab_offline._clear_table_filters()
+        assert tab_offline._tipo_servicio_filter.value == "TODOS"
+
+        # Cambiar agrupación a plan de beneficios: el select sigue trayendo NITs y nunca planes
+        tab_offline._grouping_dropdown.value = "plan"
+        rep_plan_offline = tab_offline.load_report_sync()
+        assert rep_plan_offline.entity_grouping_mode == "plan"
+        nit_opt_keys = [opt.key for opt in tab_offline._entidad_dropdown.options]
+        assert "NIT:800251440" in nit_opt_keys
+        assert "NIT:806008394" in nit_opt_keys
+        assert all("CONTRIBUTIVO" not in str(opt.text) for opt in tab_offline._entidad_dropdown.options)
+
+        tab_view._grouping_dropdown.value = "plan"
+        rep_plan = tab_view.load_report_sync()
+        assert rep_plan.entity_grouping_mode == "plan"

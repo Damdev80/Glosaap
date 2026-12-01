@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Versión actual de la aplicación (seguir semver: MAJOR.MINOR.PATCH)
 # Actualizar manualmente en cada release
-APP_VERSION = "0.12.1"
+APP_VERSION = "0.13.0"
 
 # Nombre de la aplicación
 APP_NAME = "Glosaap"

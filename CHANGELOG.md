@@ -6,6 +6,19 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.13.0] - 2026-12-01
+
+### ✨ Nuevas Características
+- **Select de Entidades / EPS por NIT y Agrupación Configurable (Requerimiento N.° 3)**: El selector inicial **Entidad / EPS (NIT)** lista y filtra siempre por NIT (`GENTERCER.TERNUMDOC` + `TERNOMCOM`), unificando múltiples planes de beneficios de una misma entidad sin eliminar el filtro de agrupación (**NIT / Entidad** vs. **Plan de Beneficios**).
+- **Dos Nuevas Tablas Resumen (UI, Excel y PDF)**:
+  - **Por Centro de Costos (`CTNCENCOS`)**: agrupa glosas, facturas afectadas y valor glosado por código y nombre de centro de costos.
+  - **Top Motivos Generales**: consolida los motivos en las 6 categorías estándar (`AU` Autorizaciones, `TA` Tarifas, `SO` Soportes, `CO` Cobertura, `CL` Calidad y `FA` Facturación, incluyendo homologación de códigos numéricos DGH `1xx`–`6xx`).
+- **Clasificación y Códigos CUM / IUM en "Por Servicio"**: Integración con `SLNPROHOJ`, `INNPRODUC`, `INNCUMRDA`, `INNIUMRDA`, `SLNSERHOJ`, `GENSERIPS` y `GENCONFAC` para clasificar cada servicio en **Medicamento**, **Insumo**, **Consulta**, **Estancia**, **Procedimiento** o **Servicio**, incorporar el código de servicio/CUPS e incluir los códigos **CUM** y/o **IUM** en medicamentos.
+- **Campos Adicionales de Fechas, Referencia y Oportunidad**: Incorporación de `ReferenciaGlosaEPS` (`CROREFERE`), `FechaFactura` (`CXCDOCFECHA`), `FechaServicio` (`SERFECSER`), `FechaRegistroGlosa` (`CDFECCRE`), `DiasEntreFacturaYGlosa` y `CodigoCentroCosto` en la vista Detalle y en las 23 columnas de la hoja `Detalle de Glosas` del Excel (7 hojas en total; PDF ejecutivo compacto de 5 tablas).
+- **Filtros Locales Interactivos en Tablas**: Filtros instantáneos en memoria sobre las tablas para **Clasificación** (`Medicamento`, `Insumo`, `Consulta`, `Estancia`, `Procedimiento`, `Servicio`), **Estado**, **Motivo** y **Clase de objeción**, más botón de limpieza rápida.
+
+---
+
 ## [0.12.1] - 2026-11-30
 
 ### 🐛 Correcciones
