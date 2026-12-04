@@ -27,3 +27,7 @@ filelock>=3.13.0
 
 # Conector SQL Server (Informe de Glosas DGH)
 pyodbc>=5.0.0
+
+# Portal Web local/LAN (API + servidor estatico)
+fastapi>=0.115.0
+uvicorn>=0.32.0

@@ -111,11 +111,11 @@ class ToolsView:
                             ),
 
                         ], spacing=20, alignment=ft.MainAxisAlignment.CENTER),
-                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO),
                     padding=30,
                     expand=True
                 )
-            ], spacing=0),
+            ], expand=True, spacing=0),
             bgcolor=ft.Colors.SURFACE,
             expand=True,
             visible=False

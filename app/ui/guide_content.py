@@ -147,6 +147,22 @@ HELP_BY_VIEW: dict[str, dict[str, str]] = {
             "de la clínica. Puedes filtrar por EPS y rango de fechas."
         ),
     },
+    "telemetria": {
+        "title": "Telemetría y Trazabilidad",
+        "body": (
+            "Revisa el historial de lotes procesados, tasas de homologación "
+            "por EPS y métricas de rendimiento de cada módulo sincronizadas "
+            "con la API de Mercurio."
+        ),
+    },
+    "informe_glosas": {
+        "title": "Informe de Glosas (DGH)",
+        "body": (
+            "Consulta glosas directamente desde SQL Server (DGEMPRES91) por "
+            "periodicidad, entidad/NIT, centro de costos o servicio, y exporta "
+            "el reporte completo en Excel o PDF ejecutivo."
+        ),
+    },
 }
 
 HELP_BY_EPS: dict[str, dict[str, str]] = {

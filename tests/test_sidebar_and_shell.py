@@ -34,9 +34,24 @@ def test_sidebar_creation_and_active_states():
     sidebar.set_active("eps")
     assert sidebar.current_active_key == "glosas"
 
-    # Cambiar estado activo a tools
+    # Cambiar estado activo a mix_excel y tools (acceso directo en sidebar)
     sidebar.set_active("mix_excel")
+    assert sidebar.current_active_key == "mix_excel"
+
+    sidebar.set_active("tools")
     assert sidebar.current_active_key == "tools"
+
+    sidebar.set_active("telemetria")
+    assert sidebar.current_active_key == "telemetria"
+
+    sidebar.set_active("informe_glosas")
+    assert sidebar.current_active_key == "informe_glosas"
+
+    sidebar.set_active("homologacion")
+    assert sidebar.current_active_key == "homologacion"
+
+    sidebar.set_active("homologador_manual")
+    assert sidebar.current_active_key == "homologador_manual"
 
     # Cambiar estado activo a web_download
     sidebar.set_active("web_download")

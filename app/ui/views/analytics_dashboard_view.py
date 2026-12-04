@@ -158,16 +158,21 @@ class AnalyticsDashboardView:
             border_radius=10,
         )
 
+        self._header = header
+        self._spacer_top = ft.Container(height=4)
+        self._spacer_mid = ft.Container(height=8)
+        self._spacer_tabs = ft.Container(height=4)
+
         body = ft.Column([
             header,
             self._progress_bar,
             self._banner_container,
             self._filters_bar,
-            ft.Container(height=4),
+            self._spacer_top,
             self._kpi_row,
-            ft.Container(height=8),
+            self._spacer_mid,
             self._tabs,
-            ft.Container(height=4),
+            self._spacer_tabs,
             self._tab_content_area,
         ], expand=True, spacing=4)
 
@@ -220,8 +225,31 @@ class AnalyticsDashboardView:
         self._selected_rango = str(self._rango_dropdown.value or "30")
         self.refresh_data()
 
+    def select_section(self, section: str, hide_chrome: bool = False) -> None:
+        """Selecciona una seccion del dashboard (trazabilidad, telemetria o informe)."""
+        section_map = {
+            "trazabilidad": 0,
+            "dashboard": 0,
+            "telemetria": 1,
+            "informe": 2,
+            "informe_glosas": 2,
+        }
+        self._tabs.selected_index = section_map.get(section, 0)
+        chrome_visible = not hide_chrome
+        self._header.visible = chrome_visible
+        self._tabs.visible = chrome_visible
+        self._spacer_tabs.visible = chrome_visible
+        self._render_active_tab()
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
     def _on_tab_change(self, e):
         """Cambia de pestaña activa."""
+        self._header.visible = True
+        self._tabs.visible = True
+        self._spacer_tabs.visible = True
         self._render_active_tab()
         try:
             self.page.update()
@@ -472,6 +500,8 @@ class AnalyticsDashboardView:
         is_report_tab = idx == 2
         self._filters_bar.visible = not is_report_tab
         self._kpi_row.visible = not is_report_tab
+        self._spacer_top.visible = not is_report_tab
+        self._spacer_mid.visible = not is_report_tab
 
         if idx == 0:
             self._tab_content_area.content = self._render_glosas_tab()

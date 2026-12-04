@@ -6,6 +6,22 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.14.0] - 2026-12-04
+
+### ✨ Nuevas Características
+- **Portal Web Analítico de Glosaap (`web/` + API FastAPI LAN)**: Nuevo portal web interactivo en Next.js (App Router) + React + TypeScript servido directamente por FastAPI en `0.0.0.0:8085` (accesible desde cualquier PC de la red local sin requerir Node.js en tiempo de ejecución, además de `Iniciar_Portal_Web.bat`).
+- **Rediseño Analítico de Centros de Costo**:
+  - Sistema de diseño con tokens CSS (modo claro/oscuro), bordes redondeados modernos y paleta semántica multicolor por severidad, motivo (`AU`, `CL`, `CO`, `FA`, `SO`, `TA`) y tipo de servicio.
+  - 4 tarjetas KPI con conteo animado, sparklines, variación mensual y barra de progreso sobre facturado.
+  - Banner de hallazgos automáticos (*Lectura Rápida*), gráfico **Pareto 80/20** interactivo con cross-filtering, barra de búsqueda (`Ctrl+K`), vistas guardadas (*Mis vistas*) y panel lateral de *Filtros Avanzados*.
+  - Tabla con `@tanstack/react-table` + virtualización, barra de datos incrustada en `%`, tendencia mensual, selección múltiple y filas expandibles con desglose de **Conceptos**, **Entidades (NIT)** y **Facturas más afectadas**.
+- **Diferencias Mensuales y Analítica Mercurio**: Comparativo mes a mes para cortes trimestrales/semestrales, más vistas de **Trazabilidad** y **Telemetría**.
+- **Sidebar Colapsable 100vh en App de Escritorio (Flet)**: Barra lateral unificada con persistencia de navegación.
+
+### 🐛 Correcciones
+- **Acceso Multi-PC / LAN del Portal Web**: Exportación estática (`web/out/`) servida en un único puerto (`8085`) con CORS configurable y detección automática de IP local en `run_web_api.py`.
+
+
 ## [0.13.0] - 2026-12-01
 
 ### ✨ Nuevas Características

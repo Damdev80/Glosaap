@@ -80,9 +80,18 @@ class DashboardView:
         timer.start()
 
     def show(self) -> None:
-        """Muestra el dashboard analítico y actualiza datos."""
+        """Muestra el dashboard analítico (Trazabilidad) y actualiza datos."""
+        self.show_section("trazabilidad", hide_chrome=False)
+
+    def show_section(self, section: str, hide_chrome: bool = False) -> None:
+        """Muestra una seccion especifica del dashboard analitico."""
         self.container.visible = True
-        if hasattr(self.analytics_view, "refresh_data"):
+        if hasattr(self.analytics_view, "select_section"):
+            try:
+                self.analytics_view.select_section(section, hide_chrome=hide_chrome)
+            except Exception:
+                pass
+        if section != "informe_glosas" and hasattr(self.analytics_view, "refresh_data"):
             try:
                 self.analytics_view.refresh_data()
             except Exception:

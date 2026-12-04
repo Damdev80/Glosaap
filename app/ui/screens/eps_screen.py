@@ -293,7 +293,7 @@ class EpsScreen:
                     ], horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                 ),
 
-            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO),
+            ], expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO),
             padding=ft.padding.all(SPACING["lg"]),
             bgcolor=ft.Colors.SURFACE,
             alignment=ft.alignment.top_center,

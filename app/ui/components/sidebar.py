@@ -21,8 +21,14 @@ class AppSidebar:
         self,
         page: ft.Page,
         on_dashboard_click: Callable | None = None,
+        on_telemetria_click: Callable | None = None,
+        on_informe_glosas_click: Callable | None = None,
+        on_portal_web_click: Callable | None = None,
         on_glosas_click: Callable | None = None,
         on_web_download_click: Callable | None = None,
+        on_homologacion_click: Callable | None = None,
+        on_mix_excel_click: Callable | None = None,
+        on_homologador_manual_click: Callable | None = None,
         on_tools_click: Callable | None = None,
         on_settings_click: Callable | None = None,
         on_guide_click: Callable | None = None,
@@ -31,8 +37,14 @@ class AppSidebar:
     ):
         self.page = page
         self.on_dashboard_click = on_dashboard_click
+        self.on_telemetria_click = on_telemetria_click
+        self.on_informe_glosas_click = on_informe_glosas_click
+        self.on_portal_web_click = on_portal_web_click
         self.on_glosas_click = on_glosas_click
         self.on_web_download_click = on_web_download_click
+        self.on_homologacion_click = on_homologacion_click
+        self.on_mix_excel_click = on_mix_excel_click
+        self.on_homologador_manual_click = on_homologador_manual_click
         self.on_tools_click = on_tools_click
         self.on_settings_click = on_settings_click
         self.on_guide_click = on_guide_click
@@ -65,8 +77,8 @@ class AppSidebar:
         bg = ft.Colors.PRIMARY_CONTAINER if is_active else None
         weight = ft.FontWeight.W_600 if is_active else ft.FontWeight.W_400
 
-        icon_ctrl = ft.Icon(icon, size=20, color=fg)
-        text_ctrl = ft.Text(label, size=13, weight=weight, color=fg)
+        icon_ctrl = ft.Icon(icon, size=18, color=fg)
+        text_ctrl = ft.Text(label, size=13, weight=weight, color=fg, no_wrap=True)
 
         self._nav_icons[key] = icon_ctrl
         self._nav_texts[key] = text_ctrl
@@ -79,8 +91,8 @@ class AppSidebar:
             content=ft.Row([
                 icon_ctrl,
                 text_ctrl,
-            ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.padding.symmetric(horizontal=14, vertical=10),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.padding.symmetric(horizontal=12, vertical=8),
             border_radius=8,
             bgcolor=bg,
             ink=True,
@@ -90,29 +102,60 @@ class AppSidebar:
         self._nav_items[key] = item
         return item
 
+    def _create_section_header(self, title: str) -> ft.Container:
+        """Crea un encabezado sutil de categoria en el sidebar."""
+        return ft.Container(
+            content=ft.Text(
+                title,
+                size=10,
+                weight=ft.FontWeight.W_700,
+                color=ft.Colors.ON_SURFACE_VARIANT,
+            ),
+            padding=ft.padding.only(left=12, top=8, bottom=2),
+        )
+
     def _build(self) -> ft.Container:
         """Construye la estructura completa del sidebar."""
         # 1. Cabecera institucional
         sidebar_brand = ft.Container(
             content=ft.Row([
-                ft.Icon(ft.Icons.LOCAL_HOSPITAL, size=28, color=ft.Colors.PRIMARY),
+                ft.Icon(ft.Icons.LOCAL_HOSPITAL, size=26, color=ft.Colors.PRIMARY),
                 ft.Column([
-                    ft.Text("Glosaap", size=18, weight=ft.FontWeight.BOLD),
+                    ft.Text("Glosaap", size=17, weight=ft.FontWeight.BOLD),
                     ft.Text("Clinica La Concepcion", size=11, color=ft.Colors.ON_SURFACE_VARIANT),
                 ], spacing=1),
             ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.padding.only(left=12, right=12, top=16, bottom=14),
+            padding=ft.padding.only(left=12, right=12, top=14, bottom=12),
         )
 
-        # 2. Ítems principales de navegación
+        # 2. Analitica
         btn_dashboard = self._create_nav_item(
             key="dashboard",
-            label="Dashboard",
+            label="Trazabilidad",
             icon=ft.Icons.DASHBOARD_ROUNDED,
             on_click=self.on_dashboard_click,
             is_active=True,
         )
+        btn_telemetria = self._create_nav_item(
+            key="telemetria",
+            label="Telemetria",
+            icon=ft.Icons.ANALYTICS_OUTLINED,
+            on_click=self.on_telemetria_click,
+        )
+        btn_informe_glosas = self._create_nav_item(
+            key="informe_glosas",
+            label="Informe de Glosas",
+            icon=ft.Icons.ASSESSMENT_OUTLINED,
+            on_click=self.on_informe_glosas_click,
+        )
+        btn_portal_web = self._create_nav_item(
+            key="portal_web",
+            label="Portal Web",
+            icon=ft.Icons.OPEN_IN_BROWSER,
+            on_click=self.on_portal_web_click,
+        )
 
+        # 3. Operacion
         btn_glosas = self._create_nav_item(
             key="glosas",
             label="Gestion de Glosas",
@@ -120,7 +163,7 @@ class AppSidebar:
             on_click=self.on_glosas_click,
         )
         self._glosas_btn = btn_glosas
-        self._glosas_card = ft.Card(content=btn_glosas, elevation=0, color=None)
+        self._glosas_card = ft.Card(content=btn_glosas, elevation=0, color=None, margin=0)
 
         btn_web = self._create_nav_item(
             key="web",
@@ -129,14 +172,33 @@ class AppSidebar:
             on_click=self.on_web_download_click,
         )
 
+        # 4. Herramientas
+        btn_homologacion = self._create_nav_item(
+            key="homologacion",
+            label="Homologacion",
+            icon=ft.Icons.COMPARE_ARROWS,
+            on_click=self.on_homologacion_click,
+        )
+        btn_mix_excel = self._create_nav_item(
+            key="mix_excel",
+            label="Mix Excel",
+            icon=ft.Icons.TABLE_CHART_OUTLINED,
+            on_click=self.on_mix_excel_click,
+        )
+        btn_homologador_manual = self._create_nav_item(
+            key="homologador_manual",
+            label="Homologador Manual",
+            icon=ft.Icons.EDIT_NOTE_OUTLINED,
+            on_click=self.on_homologador_manual_click,
+        )
         btn_tools = self._create_nav_item(
             key="tools",
-            label="Herramientas",
+            label="Centro Herramientas",
             icon=ft.Icons.BUILD_OUTLINED,
             on_click=self.on_tools_click,
         )
 
-        # 3. Acciones inferiores
+        # 5. Acciones inferiores
         btn_settings = self._create_nav_item(
             key="settings",
             label="Configuracion",
@@ -167,45 +229,61 @@ class AppSidebar:
                 on_click=lambda e: self._check_updates(),
                 tooltip="Buscar actualizaciones",
             ),
-            padding=ft.padding.only(left=8, bottom=8),
+            padding=ft.padding.only(left=8, bottom=4),
         )
+
+        nav_scroll_area = ft.Column([
+            self._create_section_header("ANALITICA"),
+            btn_dashboard,
+            btn_telemetria,
+            btn_informe_glosas,
+            btn_portal_web,
+            self._create_section_header("OPERACION"),
+            self._glosas_card,
+            btn_web,
+            self._create_section_header("HERRAMIENTAS"),
+            btn_homologacion,
+            btn_mix_excel,
+            btn_homologador_manual,
+            btn_tools,
+        ], spacing=2, scroll=ft.ScrollMode.AUTO, expand=True)
 
         sidebar_content = ft.Column([
             sidebar_brand,
             ft.Divider(height=1),
-            ft.Container(height=4),
-            btn_dashboard,
-            self._glosas_card,
-            btn_web,
-            btn_tools,
-            ft.Container(expand=True),
+            nav_scroll_area,
             ft.Divider(height=1),
+            self._create_section_header("SISTEMA"),
             btn_settings,
             btn_guide,
             btn_logout,
             version_label,
-        ], spacing=4, expand=True)
+        ], spacing=3, expand=True)
 
         return ft.Container(
             content=sidebar_content,
-            width=230,
+            width=240,
             bgcolor=ft.Colors.SURFACE_CONTAINER_LOW if hasattr(ft.Colors, "SURFACE_CONTAINER_LOW") else ft.Colors.SURFACE,
             border=ft.border.only(right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)),
             padding=ft.padding.all(6),
         )
 
     def set_active(self, view_name: str) -> None:
-        """Actualiza visualmente el botón activo del sidebar."""
+        """Actualiza visualmente el boton activo del sidebar."""
         mapping = {
             "dashboard": "dashboard",
             "analytics": "dashboard",
+            "trazabilidad": "dashboard",
+            "telemetria": "telemetria",
+            "informe_glosas": "informe_glosas",
+            "portal_web": "portal_web",
             "eps": "glosas",
             "messages": "glosas",
             "web_download": "web",
+            "homologacion": "homologacion",
+            "mix_excel": "mix_excel",
+            "homologador_manual": "homologador_manual",
             "tools": "tools",
-            "homologacion": "tools",
-            "mix_excel": "tools",
-            "homologador_manual": "tools",
         }
         target_key = mapping.get(view_name, "dashboard")
         self.current_active_key = target_key

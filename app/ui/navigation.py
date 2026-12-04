@@ -34,6 +34,8 @@ class NavigationController:
         "homologacion": "tools",
         "web_download": "dashboard",
         "analytics": "dashboard",
+        "telemetria": "dashboard",
+        "informe_glosas": "dashboard",
         "dashboard": "login",
         "method_selection": "login",
     }
@@ -163,6 +165,14 @@ class NavigationController:
     def go_to_analytics(self):
         """Navega al dashboard analítico y de trazabilidad"""
         self.go_to("analytics")
+
+    def go_to_telemetria(self):
+        """Navega a la seccion de rendimiento y telemetria"""
+        self.go_to("telemetria")
+
+    def go_to_informe_glosas(self):
+        """Navega a la seccion independiente de Informe de Glosas"""
+        self.go_to("informe_glosas")
 
     def go_to_eps_selection(self):
         """Navega a selección de EPS"""

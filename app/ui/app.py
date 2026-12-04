@@ -459,6 +459,33 @@ def main(page: ft.Page):
             return
         ctl.go_to_analytics()
 
+    def go_to_telemetria():
+        """Navega a la seccion de rendimiento y telemetria."""
+        ctl = _nav()
+        if ctl is None:
+            return
+        ctl.go_to_telemetria()
+
+    def go_to_informe_glosas():
+        """Navega a la seccion independiente de Informe de Glosas."""
+        ctl = _nav()
+        if ctl is None:
+            return
+        ctl.go_to_informe_glosas()
+
+    def open_portal_web():
+        """Abre el Portal Web local de informes en el navegador."""
+        import webbrowser
+
+        from app.ui.components.loading_overlay import ToastNotification
+
+        portal_url = os.getenv("GLOSA_WEB_PORTAL_URL", "http://localhost:3015")
+        try:
+            webbrowser.open(portal_url)
+            ToastNotification(page).info(f"Abriendo Portal Web en {portal_url}")
+        except Exception as err:
+            logger.warning("No se pudo abrir Portal Web: %s", err)
+
     def go_to_eps_selection():
         """Navega a selección de EPS vía NavigationController."""
         ctl = _nav()
@@ -1373,8 +1400,14 @@ def main(page: ft.Page):
     sidebar = AppSidebar(
         page=page,
         on_dashboard_click=go_to_dashboard,
+        on_telemetria_click=go_to_telemetria,
+        on_informe_glosas_click=go_to_informe_glosas,
+        on_portal_web_click=open_portal_web,
         on_glosas_click=lambda: on_dashboard_action("manejar"),
         on_web_download_click=go_to_web_download,
+        on_homologacion_click=go_to_homologacion,
+        on_mix_excel_click=go_to_mix_excel,
+        on_homologador_manual_click=go_to_homologador_manual,
         on_tools_click=go_to_tools,
         on_settings_click=lambda: show_settings_dialog(page),
         on_guide_click=replay_tour,
@@ -1467,7 +1500,7 @@ def main(page: ft.Page):
     )
 
     # Contenedor Stack interno para las vistas de contenido
-    main_content_stack = ft.Stack([
+    _anchored_stack_views = [
         dashboard_view.container,
         tools_view.container,
         homologacion_view.container,
@@ -1478,23 +1511,59 @@ def main(page: ft.Page):
         messages_view.container,
         analytics_view.container,
         method_selection_view.container,
-    ], expand=True)
+    ]
+    for _stack_child in _anchored_stack_views:
+        _stack_child.left = 0
+        _stack_child.right = 0
+        _stack_child.top = 0
+        _stack_child.bottom = 0
 
-    # Shell persistente con Sidebar que nunca desaparece
-    main_shell = ft.Row([
-        sidebar.container,
-        ft.Container(
-            content=main_content_stack,
-            expand=True,
-            bgcolor=ft.Colors.SURFACE,
-        ),
-    ], expand=True, spacing=0, visible=False)
+    login_view.container.left = 0
+    login_view.container.right = 0
+    login_view.container.top = 0
+    login_view.container.bottom = 0
+
+    main_content_stack = ft.Stack(_anchored_stack_views, expand=True)
+
+    # Shell persistente con Sidebar que nunca desaparece y 100vh reales
+    main_shell = ft.Container(
+        content=ft.Row([
+            sidebar.container,
+            ft.Container(
+                content=main_content_stack,
+                expand=True,
+                bgcolor=ft.Colors.SURFACE,
+            ),
+        ], expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
+        left=0,
+        right=0,
+        top=0,
+        bottom=0,
+        expand=True,
+        visible=False,
+    )
+
+    class _DashboardSectionAdapter:
+        """Adaptador para abrir secciones dedicadas del dashboard desde el sidebar."""
+
+        def __init__(self, target_dashboard, section: str, hide_chrome: bool = False):
+            self._dashboard = target_dashboard
+            self._section = section
+            self._hide_chrome = hide_chrome
+
+        def show(self):
+            self._dashboard.show_section(self._section, hide_chrome=self._hide_chrome)
+
+        def hide(self):
+            self._dashboard.hide()
 
     # Inicializar NavigationController con todas las vistas (canal único)
     views_dict = {
         "login": login_view,
         "method_selection": method_selection_view,
         "dashboard": dashboard_view,
+        "telemetria": _DashboardSectionAdapter(dashboard_view, "telemetria", hide_chrome=False),
+        "informe_glosas": _DashboardSectionAdapter(dashboard_view, "informe_glosas", hide_chrome=True),
         "tools": tools_view,
         "homologacion": homologacion_view,
         "mix_excel": mix_excel_view,

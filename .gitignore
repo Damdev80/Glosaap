@@ -103,3 +103,14 @@ temp
 # ============================
 .env
 credentials.json
+
+# ============================
+#   NEXT.JS WEB PORTAL (web/)
+# ============================
+!web/*.json
+!web/.eslintrc.json
+web/node_modules/
+web/.next/
+web/out/
+web/.env*.local
+web/npm-debug.log*

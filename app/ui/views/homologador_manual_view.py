@@ -300,12 +300,12 @@ class HomologadorManualView:
                             alignment=ft.alignment.center
                         )
 
-                    ], spacing=15, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                    ], spacing=15, horizontal_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO),
                     padding=25,
                     expand=True,
                     alignment=ft.alignment.top_center
                 )
-            ], spacing=0),
+            ], expand=True, spacing=0),
             bgcolor=ft.Colors.SURFACE,
             expand=True,
             visible=False

@@ -1,7 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
+import os
+
 datas = [('app', 'app'), ('assets', 'assets')]
+if os.path.isdir('web/out'):
+    datas.append(('web/out', 'web/out'))
 binaries = []
 hiddenimports = ['pyodbc']
 tmp_ret = collect_all('flet_desktop')
