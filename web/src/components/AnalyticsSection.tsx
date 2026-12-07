@@ -24,10 +24,10 @@ export function AnalyticsSection({
   onRefresh,
 }: AnalyticsSectionProps) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+        <p className="text-xs text-[var(--text-muted)]">
           {mode === "trazabilidad"
             ? "Historial de lotes procesados e ingesta por EPS desde Mercurio"
             : "Metricas de rendimiento por modulo y fase operativa"}
@@ -38,7 +38,7 @@ export function AnalyticsSection({
             aria-label="Periodo Mercurio"
             value={days}
             onChange={(e) => onDaysChange(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 outline-none focus:border-[#188DCC] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="focus-ring-clinical h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)]"
           >
             <option value="7">Ultimos 7 dias</option>
             <option value="15">Ultimos 15 dias</option>
@@ -51,16 +51,16 @@ export function AnalyticsSection({
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+            className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-60"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-[#188DCC]" : "text-[var(--text-muted)]"}`} />
             Actualizar
           </button>
         </div>
       </div>
 
       {data && !data.connected && (
-        <div className="flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
             <strong>API Mercurio no disponible:</strong> {data.status_message}.
@@ -68,29 +68,29 @@ export function AnalyticsSection({
         </div>
       )}
 
-      {/* Multi-color Rounded KPI Cards */}
+      {/* Minimalist KPI Strip */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 border-t-[3px] border-t-[#188DCC] bg-white px-4 py-3.5 shadow-[var(--shadow-card)] dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-500">Lotes Procesados</p>
-          <p className="mt-1.5 font-mono text-[22px] font-bold text-slate-900 dark:text-white">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4">
+          <p className="text-xs font-medium text-[var(--text-muted)]">Lotes Procesados</p>
+          <p className="mt-2 font-mono text-[24px] font-semibold leading-none text-[var(--text-primary)]">
             <CountUp to={data?.kpis.total_lotes || 0} formatter={formatInt} />
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 border-t-[3px] border-t-indigo-500 bg-white px-4 py-3.5 shadow-[var(--shadow-card)] dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-500">Facturas en Lotes</p>
-          <p className="mt-1.5 font-mono text-[22px] font-bold text-slate-900 dark:text-white">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4">
+          <p className="text-xs font-medium text-[var(--text-muted)]">Facturas en Lotes</p>
+          <p className="mt-2 font-mono text-[24px] font-semibold leading-none text-[var(--text-primary)]">
             <CountUp to={data?.kpis.total_facturas || 0} formatter={formatInt} />
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 border-t-[3px] border-t-rose-500 bg-white px-4 py-3.5 shadow-[var(--shadow-card)] dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-500">Valor Objetado</p>
-          <p className="mt-1.5 font-mono text-[22px] font-bold text-slate-900 dark:text-white">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4">
+          <p className="text-xs font-medium text-[var(--text-muted)]">Valor Objetado</p>
+          <p className="mt-2 font-mono text-[24px] font-semibold leading-none text-[#188DCC]">
             <CountUp to={data?.kpis.valor_total_objetado || 0} formatter={formatCopCompact} />
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 border-t-[3px] border-t-teal-500 bg-white px-4 py-3.5 shadow-[var(--shadow-card)] dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-medium text-slate-500">Tasa Homologacion</p>
-          <p className="mt-1.5 font-mono text-[22px] font-bold text-teal-600 dark:text-teal-400">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4">
+          <p className="text-xs font-medium text-[var(--text-muted)]">Tasa Homologacion</p>
+          <p className="mt-2 font-mono text-[24px] font-semibold leading-none text-[var(--text-primary)]">
             <CountUp
               to={data?.kpis.tasa_homologacion_promedio || 0}
               formatter={formatPct}
@@ -99,40 +99,26 @@ export function AnalyticsSection({
         </div>
       </div>
 
-      {/* Rounded Table */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-[var(--shadow-card)] dark:border-slate-800 dark:bg-slate-900">
+      {/* Clean Minimalist Table */}
+      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)]">
         {mode === "trazabilidad" ? (
-          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#FAFAFA] text-[11px] font-semibold text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-              <tr className="border-b border-slate-200 dark:border-slate-800">
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  ID Lote
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  Fecha Ingesta
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  EPS
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  Origen
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Facturas
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Total Objetado
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Homologado
-                </th>
-                <th className="px-3.5 py-2.5">Archivo</th>
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
+              <tr className="border-b border-[var(--border-subtle)]">
+                <th className="px-4 py-2.5">ID Lote</th>
+                <th className="px-4 py-2.5">Fecha Ingesta</th>
+                <th className="px-4 py-2.5">EPS</th>
+                <th className="px-4 py-2.5">Origen</th>
+                <th className="px-4 py-2.5 text-right">Facturas</th>
+                <th className="px-4 py-2.5 text-right">Total Objetado</th>
+                <th className="px-4 py-2.5 text-right">Homologado</th>
+                <th className="px-4 py-2.5">Archivo</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--border-subtle)]">
               {!data || data.lotes.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={8} className="px-4 py-12 text-center text-[var(--text-muted)]">
                     No hay lotes registrados en el rango seleccionado.
                   </td>
                 </tr>
@@ -140,30 +126,36 @@ export function AnalyticsSection({
                 data.lotes.map((lote) => (
                   <tr
                     key={lote.id_lote}
-                    className="hover:bg-[#F8FAFC] dark:hover:bg-slate-800/40"
+                    className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
                   >
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 font-mono font-bold text-slate-900 dark:border-slate-800/70 dark:text-white">
+                    <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">
                       #{lote.id_lote}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-slate-500 dark:border-slate-800/70 dark:text-slate-400">
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--text-muted)]">
                       {formatShortDate(lote.fecha_ingesta)}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 font-semibold text-[#188DCC] dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 font-semibold text-[#188DCC]">
                       {lote.codigo_eps || "-"}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 text-[var(--text-secondary)]">
                       {lote.origen || "-"}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                       {formatInt(lote.total_facturas)}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right font-bold text-slate-900 dark:border-slate-800/70 dark:text-white">
-                      {formatCop(lote.valor_total_objetado)}
+                    <td
+                      title={formatCop(lote.valor_total_objetado)}
+                      className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+                    >
+                      {formatCopCompact(lote.valor_total_objetado)}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right font-semibold text-[#188DCC] dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[#188DCC]">
                       {formatPct(lote.tasa_homologacion_pct)}
                     </td>
-                    <td className="max-w-[220px] truncate px-3.5 py-2.5 text-slate-500 dark:text-slate-400">
+                    <td
+                      title={lote.nombre_archivo_objeciones || "N/A"}
+                      className="max-w-[220px] truncate px-4 py-2.5 text-[var(--text-muted)]"
+                    >
                       {lote.nombre_archivo_objeciones || "N/A"}
                     </td>
                   </tr>
@@ -172,31 +164,21 @@ export function AnalyticsSection({
             </tbody>
           </table>
         ) : (
-          <table className="w-full min-w-[700px] border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#FAFAFA] text-[11px] font-semibold text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-              <tr className="border-b border-slate-200 dark:border-slate-800">
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  Modulo
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-                  Fase Operacion
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Ejecuciones
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Items
-                </th>
-                <th className="border-r border-slate-200 px-3.5 py-2.5 text-right dark:border-slate-800">
-                  Duracion Promedio
-                </th>
-                <th className="px-3.5 py-2.5 text-right">Tasa Exito</th>
+          <table className="w-full border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
+              <tr className="border-b border-[var(--border-subtle)]">
+                <th className="px-4 py-2.5">Modulo</th>
+                <th className="px-4 py-2.5">Fase Operacion</th>
+                <th className="px-4 py-2.5 text-right">Ejecuciones</th>
+                <th className="px-4 py-2.5 text-right">Items</th>
+                <th className="px-4 py-2.5 text-right">Duracion Promedio</th>
+                <th className="px-4 py-2.5 text-right">Tasa Exito</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--border-subtle)]">
               {!data || data.metricas.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-12 text-center text-[var(--text-muted)]">
                     No hay metricas de telemetria registradas.
                   </td>
                 </tr>
@@ -204,31 +186,31 @@ export function AnalyticsSection({
                 data.metricas.map((m, idx) => (
                   <tr
                     key={`${m.modulo}-${m.fase_operacion}-${idx}`}
-                    className="hover:bg-[#F8FAFC] dark:hover:bg-slate-800/40"
+                    className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
                   >
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 font-semibold text-slate-900 dark:border-slate-800/70 dark:text-white">
+                    <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)]">
                       <span className="inline-flex items-center gap-1.5">
                         <Layers className="h-3.5 w-3.5 text-[#188DCC]" />
                         {m.modulo || "GENERAL"}
                       </span>
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-slate-600 dark:border-slate-800/70 dark:text-slate-300">
+                    <td className="px-4 py-2.5 text-[var(--text-secondary)]">
                       {m.fase_operacion || "-"}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                       {formatInt(m.total_ejecuciones)}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right dark:border-slate-800/70">
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                       {formatInt(m.items_procesados)}
                     </td>
-                    <td className="border-r border-slate-100 px-3.5 py-2.5 text-right dark:border-slate-800/70">
-                      <span className="inline-flex items-center gap-1 font-mono text-slate-600 dark:text-slate-300">
-                        <Clock className="h-3 w-3 text-slate-400" />
+                    <td className="px-4 py-2.5 text-right">
+                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[var(--text-secondary)]">
+                        <Clock className="h-3 w-3 text-[var(--text-muted)]" />
                         {Number(m.duracion_promedio_seg || 0).toFixed(2)}s
                       </span>
                     </td>
-                    <td className="px-3.5 py-2.5 text-right">
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#188DCC]">
+                    <td className="px-4 py-2.5 text-right">
+                      <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {formatPct(m.tasa_exito_pct)}
                       </span>

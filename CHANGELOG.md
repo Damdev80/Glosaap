@@ -6,6 +6,16 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.14.1] - 2026-12-07
+
+### ✨ Nuevas Características
+- **Diseño Minimalista Unificado en Todas las Vistas Web (Fase 4)**: Se extendió el estilo minimalista clínico-financiero (tarjetas limpias sin ruido visual, cifras tabulares, `DataBarCell` en columnas `%`, `SeverityChip` consistentes y tablas sin rejilla vertical) a **Informe de Glosas**, **Por Servicio**, **Diferencias Mensuales**, **Top Motivos**, **Top Conceptos**, **Por Facturador**, **Trazabilidad**, **Telemetría** y paginación.
+- **Tabla Compacta de Centros de Costo y Filas Expandibles**: Tabla principal reducida a 7 columnas esenciales (Top 8 por defecto con botón `Ver todos`) y conceptos truncados a 1 línea en la vista expandible para mostrar Conceptos, Entidades (NIT) y Facturas simultáneamente en pantalla.
+
+### 🐛 Correcciones
+- **Limpieza visual de `KpiCard`, `ParetoCentrosChart`, `WorkspaceSidebar` y `InsightBanner`**: Eliminación de degradados, bandas multicolores y bordes verticales en tablas para una lectura más clara.
+
+
 ## [0.14.0] - 2026-12-04
 
 ### ✨ Nuevas Características

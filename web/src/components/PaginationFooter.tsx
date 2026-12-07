@@ -45,21 +45,21 @@ export function PaginationFooter({
   }
 
   return (
-    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950">
+    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-6 py-2.5 text-xs">
       {/* Left: Showing per page */}
-      <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+      <div className="flex items-center gap-2 text-[var(--text-muted)]">
         <span>Mostrando por pagina</span>
         <select
           aria-label="Registros por pagina"
           value={pageSize}
           onChange={(e) => onPageSizeChange(Number(e.target.value))}
-          className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#188DCC] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="focus-ring-clinical h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 font-mono text-xs font-semibold text-[var(--text-primary)]"
         >
           <option value={25}>25</option>
           <option value={50}>50</option>
           <option value={100}>100</option>
         </select>
-        <span className="hidden text-slate-400 sm:inline">
+        <span className="hidden font-mono tabular-nums sm:inline">
           ({totalFiltered.toLocaleString("es-CO")} registros)
         </span>
       </div>
@@ -71,7 +71,7 @@ export function PaginationFooter({
           disabled={page <= 1}
           onClick={() => onPageChange(1)}
           aria-label="Primera pagina"
-          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35 dark:border-slate-800 dark:text-slate-400"
+          className="focus-ring-clinical flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35"
         >
           <ChevronsLeft className="h-3.5 w-3.5" />
         </button>
@@ -80,14 +80,14 @@ export function PaginationFooter({
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           aria-label="Pagina anterior"
-          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35 dark:border-slate-800 dark:text-slate-400"
+          className="focus-ring-clinical flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </button>
 
         {pageNumbers.map((item, idx) =>
           item === "..." ? (
-            <span key={`dots-${idx}`} className="px-1.5 text-slate-400">
+            <span key={`dots-${idx}`} className="px-1.5 text-[var(--text-muted)]">
               ...
             </span>
           ) : (
@@ -95,10 +95,10 @@ export function PaginationFooter({
               key={`p-${item}`}
               type="button"
               onClick={() => onPageChange(item)}
-              className={`flex h-7 min-w-[28px] items-center justify-center rounded-lg px-2 text-xs font-semibold transition ${
+              className={`focus-ring-clinical flex h-7 min-w-[28px] items-center justify-center rounded-lg px-2 font-mono text-xs font-semibold transition ${
                 page === item
                   ? "bg-[#188DCC] text-white"
-                  : "border border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                  : "border border-transparent text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-1)]"
               }`}
             >
               {item}
@@ -111,7 +111,7 @@ export function PaginationFooter({
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
           aria-label="Pagina siguiente"
-          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35 dark:border-slate-800 dark:text-slate-400"
+          className="focus-ring-clinical flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35"
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
@@ -120,7 +120,7 @@ export function PaginationFooter({
           disabled={page >= totalPages}
           onClick={() => onPageChange(totalPages)}
           aria-label="Ultima pagina"
-          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35 dark:border-slate-800 dark:text-slate-400"
+          className="focus-ring-clinical flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:border-[#188DCC] hover:text-[#188DCC] disabled:opacity-35"
         >
           <ChevronsRight className="h-3.5 w-3.5" />
         </button>
@@ -128,7 +128,7 @@ export function PaginationFooter({
 
       {/* Right: Go to page */}
       <form onSubmit={handleJump} className="hidden items-center gap-1.5 md:flex">
-        <span className="text-slate-500 dark:text-slate-400">Ir a pagina</span>
+        <span className="text-[var(--text-muted)]">Ir a pagina</span>
         <input
           type="number"
           min={1}
@@ -136,11 +136,11 @@ export function PaginationFooter({
           value={jumpInput}
           onChange={(e) => setJumpInput(e.target.value)}
           placeholder={String(page)}
-          className="h-7 w-12 rounded-lg border border-slate-200 bg-white px-2 text-center text-xs text-slate-900 outline-none focus:border-[#188DCC] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="focus-ring-clinical h-7 w-12 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-center font-mono text-xs text-[var(--text-primary)]"
         />
         <button
           type="submit"
-          className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-[#188DCC] hover:bg-[#EAF5FC] dark:border-slate-700 dark:hover:bg-slate-800"
+          className="focus-ring-clinical inline-flex h-7 items-center gap-0.5 rounded-lg border border-[var(--border-default)] px-2.5 text-xs font-semibold text-[#188DCC] hover:border-[#188DCC] hover:bg-[var(--accent-soft)]"
         >
           Ir
           <ChevronRight className="h-3 w-3" />
