@@ -5,7 +5,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronRight,
   Download,
   FileSpreadsheet,
   Keyboard,
@@ -460,44 +459,28 @@ export default function HomePage() {
             </button>
 
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                <span>Glosaap</span>
-                <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                <span>Clinica La Concepcion</span>
-                <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                <span className="font-bold text-[var(--text-primary)]">
-                  {VIEW_TITLES[activeKey]}
-                </span>
-              </div>
-
-              <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[18px] font-bold tracking-tight text-[var(--text-primary)]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
                   {VIEW_TITLES[activeKey]}
                 </h1>
 
                 {report && activeSection === "informe" && (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                     {report.meta.fecha_desde} .. {report.meta.fecha_hasta} ·{" "}
                     {report.meta.database_name}
                   </span>
                 )}
 
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                    health?.sql.ok && !report?.meta.is_preview_data
-                      ? "border-[var(--sev-low-border)] bg-[var(--sev-low-bg)] text-[var(--sev-low-fg)]"
-                      : "border-[var(--sev-high-border)] bg-[var(--sev-high-bg)] text-[var(--sev-high-fg)]"
-                  }`}
-                >
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       health?.sql.ok && !report?.meta.is_preview_data
-                        ? "bg-[var(--sev-low-bar)]"
-                        : "bg-[var(--sev-high-bar)]"
+                        ? "bg-emerald-500"
+                        : "bg-amber-500"
                     }`}
                   />
                   {health?.sql.ok && !report?.meta.is_preview_data
-                    ? "Sincronizado"
+                    ? "En linea"
                     : "Previsualizacion"}
                 </span>
               </div>
@@ -511,9 +494,9 @@ export default function HomePage() {
               onClick={() => setShortcutsOpen((p) => !p)}
               title="Atajos de teclado (?)"
               aria-label="Mostrar atajos de teclado"
-              className="focus-ring-clinical inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300"
+              className="focus-ring-clinical inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
             >
-              <Keyboard className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+              <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Atajos</span>
             </button>
 
@@ -527,13 +510,13 @@ export default function HomePage() {
                 }
               }}
               title="Actualizar (Alt+R)"
-              className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 text-[var(--accent-primary)] ${
+                className={`h-3.5 w-3.5 ${
                   (activeSection === "informe" ? reportLoading : analyticsLoading)
-                    ? "animate-spin"
-                    : ""
+                    ? "animate-spin text-[var(--accent-primary)]"
+                    : "text-[var(--text-muted)]"
                 }`}
                 aria-hidden="true"
               />
@@ -545,16 +528,16 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => handleExport("pdf")}
-                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80"
+                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
                 >
-                  <Download className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                  <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
                   <span>PDF</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleExport("excel")}
-                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
+                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#188DCC] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1375AC]"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Exportar Excel</span>

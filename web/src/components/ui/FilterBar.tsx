@@ -199,7 +199,7 @@ export function FilterBar({
 
   return (
     <>
-      <div className="space-y-2 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-3 shadow-[var(--shadow-card)]">
+      <div className="space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-2.5">
         {/* Compact Main Bar */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Global Search */}
@@ -253,9 +253,9 @@ export function FilterBar({
               type="button"
               onClick={() => setViewsOpen((p) => !p)}
               aria-expanded={viewsOpen}
-              className="focus-ring-clinical inline-flex h-9 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+              className="focus-ring-clinical inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
             >
-              <Bookmark className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+              <Bookmark className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
               <span>Mis vistas</span>
             </button>
 
@@ -316,7 +316,7 @@ export function FilterBar({
                     <button
                       type="submit"
                       title="Guardar vista actual"
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 text-[11px] font-semibold text-white hover:bg-[var(--accent-hover)]"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" />
                     </button>

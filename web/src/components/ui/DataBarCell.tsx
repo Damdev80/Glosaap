@@ -1,11 +1,7 @@
 "use client";
 
 import React from "react";
-import {
-  getSeverityColors,
-  getSeverityFromShare,
-  type SeverityLevel,
-} from "@/lib/badges";
+import type { SeverityLevel } from "@/lib/badges";
 
 interface DataBarCellProps {
   percentage: number;
@@ -17,12 +13,9 @@ interface DataBarCellProps {
 export function DataBarCell({
   percentage,
   cumulativePct,
-  severity,
   showParetoMark = false,
 }: DataBarCellProps) {
   const safePct = Math.min(Math.max(Number(percentage || 0), 0), 100);
-  const level = severity ?? getSeverityFromShare(safePct);
-  const colors = getSeverityColors(level);
   const inPareto80 = cumulativePct !== undefined && cumulativePct <= 80.5;
 
   return (
@@ -35,9 +28,9 @@ export function DataBarCell({
         {showParetoMark && cumulativePct !== undefined && (
           <span
             title={`Acumulado Pareto: ${cumulativePct.toFixed(1)}%`}
-            className={`rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums ${
+            className={`font-mono text-[10px] tabular-nums ${
               inPareto80
-                ? "border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300"
+                ? "font-semibold text-[var(--accent-primary)]"
                 : "text-[var(--text-muted)]"
             }`}
           >
@@ -47,7 +40,7 @@ export function DataBarCell({
       </div>
 
       <div
-        className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]"
+        className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]"
         role="progressbar"
         aria-valuenow={Math.round(safePct)}
         aria-valuemin={0}
@@ -57,7 +50,7 @@ export function DataBarCell({
           className="h-full rounded-full transition-all duration-200"
           style={{
             width: `${Math.max(safePct, 2)}%`,
-            backgroundColor: colors.barHex,
+            backgroundColor: safePct >= 20 ? "#188dcc" : "#64748b",
           }}
         />
       </div>

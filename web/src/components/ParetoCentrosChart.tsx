@@ -83,16 +83,14 @@ export function ParetoCentrosChart({
     [fullSeries]
   );
 
-  const gridStroke = isDark ? "#1d2a3d" : "#e5ebf1";
-  const tickFill = isDark ? "#a2b4c8" : "#425466";
-  const lineStroke = isDark ? "#a5b4fc" : "#4f46e5";
+  const gridStroke = isDark ? "#1e293b" : "#e2e8f0";
+  const tickFill = isDark ? "#94a3b8" : "#64748b";
+  const lineStroke = isDark ? "#e2e8f0" : "#0f172a";
 
   const getBarFill = (entry: CentroParetoPoint, isSelected: boolean) => {
-    if (isSelected) return "#e11d48";
-    if (entry.pct >= 30) return "#e11d48";
-    if (entry.pct >= 15) return "#f59e0b";
-    if (entry.pct >= 5 || entry.inPareto80) return "#188dcc";
-    return "#0d9488";
+    if (isSelected) return "#0f6ea3";
+    if (entry.inPareto80) return "#188dcc";
+    return isDark ? "#334155" : "#cbd5e1";
   };
 
   const handleBarSelect = (payloadObj: unknown) => {
@@ -103,79 +101,59 @@ export function ParetoCentrosChart({
   };
 
   return (
-    <section className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4 shadow-[var(--shadow-card)]">
+    <section className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              Concentracion por Centro de Costos (Pareto 80/20)
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Concentración por Centro de Costos
             </h2>
             {fullSeries.length > 0 && (
-              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-950/60 dark:text-indigo-300">
-                {paretoCount} de {fullSeries.length} centros = 80% glosado
+              <span className="text-xs text-[var(--text-muted)]">
+                · {paretoCount} de {fullSeries.length} concentran el 80%
               </span>
             )}
             {selectedCentro && (
               <button
                 type="button"
                 onClick={() => onSelectCentro(null)}
-                className="focus-ring-clinical inline-flex items-center gap-1 rounded-full border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--sev-critical-fg)]"
+                className="focus-ring-clinical inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-primary)]"
               >
                 <FilterX className="h-3 w-3" aria-hidden="true" />
-                Filtro grafico: {selectedCentro} ×
+                {selectedCentro} ×
               </button>
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
-            <span>Haz clic sobre cualquier barra para filtrar la tabla (cross-filtering).</span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-rose-600" />
-              Critico (&ge;30%)
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-amber-500" />
-              Alto (15-29%)
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[#188DCC]" />
-              Pareto / Medio
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-teal-600" />
-              Bajo (&lt;5%)
-            </span>
-            <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-300">
-              <span className="h-0.5 w-3 rounded-full bg-indigo-600 dark:bg-indigo-300" />
-              Acum. %
-            </span>
-          </div>
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            Haz clic sobre una barra para filtrar la tabla.
+          </p>
         </div>
 
         {/* Chart mode toggle */}
-        <div className="inline-flex rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-1)] p-0.5">
+        <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] p-0.5">
           <button
             type="button"
             onClick={() => setChartView("pareto")}
-            className={`focus-ring-clinical inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+            className={`focus-ring-clinical inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
               chartView === "pareto"
-                ? "bg-[var(--accent-primary)] text-white"
+                ? "bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <TrendingUp className="h-3 w-3" aria-hidden="true" />
-            Pareto 80%
+            Pareto
           </button>
           <button
             type="button"
             onClick={() => setChartView("horizontal")}
-            className={`focus-ring-clinical inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+            className={`focus-ring-clinical inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
               chartView === "horizontal"
-                ? "bg-[var(--accent-primary)] text-white"
+                ? "bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
             <BarChart2 className="h-3 w-3" aria-hidden="true" />
-            Barras Horizontales
+            Barras
           </button>
         </div>
       </div>
@@ -240,14 +218,14 @@ export function ParetoCentrosChart({
               <ReferenceLine
                 yAxisId="right"
                 y={80}
-                stroke="#e11d48"
-                strokeDasharray="4 3"
+                stroke="#94a3b8"
+                strokeDasharray="4 4"
                 label={{
-                  value: "80% Pareto",
+                  value: "80%",
                   position: "insideTopRight",
-                  fill: "#e11d48",
+                  fill: tickFill,
                   fontSize: 10,
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               />
               <Bar
@@ -276,9 +254,9 @@ export function ParetoCentrosChart({
                 type="monotone"
                 dataKey="cumulativePct"
                 stroke={lineStroke}
-                strokeWidth={2.25}
-                dot={{ r: 3.5, fill: lineStroke, strokeWidth: 0 }}
-                activeDot={{ r: 5.5, fill: "#4f46e5" }}
+                strokeWidth={2}
+                dot={{ r: 3, fill: lineStroke, strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: "#188dcc" }}
               />
             </ComposedChart>
           </ResponsiveContainer>

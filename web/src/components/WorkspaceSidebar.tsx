@@ -9,7 +9,6 @@ import {
   ChevronUp,
   ChevronsLeft,
   ChevronsRight,
-  Database,
   FileSpreadsheet,
   Gauge,
   GitBranch,
@@ -74,15 +73,6 @@ const ANALYTICS_MENU: Array<{
   { key: "telemetria", label: "Telemetria", icon: Gauge },
 ];
 
-const ENTITY_BAR_COLORS = [
-  "#188DCC",
-  "#0D9488",
-  "#4F46E5",
-  "#D97706",
-  "#E11D48",
-  "#7C3AED",
-];
-
 export function WorkspaceSidebar({
   activeKey,
   health,
@@ -118,12 +108,12 @@ export function WorkspaceSidebar({
       {/* Top Workspace Header */}
       <div className="p-3 pb-2">
         <div
-          className={`flex items-center justify-between rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-2.5 py-2 shadow-[var(--shadow-card)] ${
+          className={`flex items-center justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-2.5 py-2 ${
             isCollapsed ? "justify-center px-1.5" : ""
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#188DCC] to-indigo-600 text-white shadow-sm">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#188DCC] text-white">
               <Activity className="h-4 w-4" aria-hidden="true" />
             </div>
             {!isCollapsed && (
@@ -226,7 +216,7 @@ export function WorkspaceSidebar({
                     <span className="flex flex-1 items-center justify-between gap-1.5 truncate">
                       <span className="truncate">{item.label}</span>
                       {item.key === "diferencias" && monthsCount > 1 && (
-                        <span className="shrink-0 rounded-full bg-violet-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        <span className="shrink-0 rounded-full bg-[var(--bg-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
                           {monthsCount}m
                         </span>
                       )}
@@ -241,7 +231,7 @@ export function WorkspaceSidebar({
         {/* ANALITICA MERCURIO */}
         <div>
           {!isCollapsed && (
-            <p className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+            <p className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Analitica Mercurio
             </p>
           )}
@@ -262,13 +252,13 @@ export function WorkspaceSidebar({
                     isCollapsed ? "justify-center px-0" : ""
                   } ${
                     isActive
-                      ? "border border-violet-200 bg-violet-50 font-bold text-violet-700 dark:border-violet-500/40 dark:bg-violet-950/50 dark:text-violet-300"
+                      ? "border border-[var(--accent-border)] bg-[var(--accent-soft)] font-bold text-[var(--accent-primary)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      isActive ? "text-violet-600 dark:text-violet-400" : "text-[var(--text-muted)]"
+                      isActive ? "text-[var(--accent-primary)]" : "text-[var(--text-muted)]"
                     }`}
                     aria-hidden="true"
                   />
@@ -334,13 +324,12 @@ export function WorkspaceSidebar({
                       </div>
 
                       {/* Proportional volume bar */}
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]">
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]">
                         <div
                           className="h-full rounded-full transition-all duration-200"
                           style={{
                             width: `${volPct}%`,
-                            backgroundColor: ENTITY_BAR_COLORS[idx % ENTITY_BAR_COLORS.length],
-                            opacity: isSel ? 1 : 0.78,
+                            backgroundColor: isSel ? "#188DCC" : "#94a3b8",
                           }}
                         />
                       </div>
@@ -364,9 +353,9 @@ export function WorkspaceSidebar({
           }`}
         >
           {theme === "light" ? (
-            <Moon className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+            <Moon className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
           ) : (
-            <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            <Sun className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
           )}
           {!isCollapsed && (
             <span>{theme === "light" ? "Modo Oscuro" : "Modo Claro"}</span>
@@ -381,38 +370,25 @@ export function WorkspaceSidebar({
             isCollapsed ? "justify-center px-0" : ""
           }`}
         >
-          <RefreshCw className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+          <RefreshCw className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
           {!isCollapsed && <span>Recargar Datos</span>}
         </button>
 
         {!isCollapsed && (
-          <div
-            className={`mt-2 flex items-center gap-2.5 rounded-2xl border p-2.5 ${
-              health?.sql.ok
-                ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-950/40"
-                : "border-amber-200 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-950/40"
-            }`}
-          >
-            <div
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white ${
-                health?.sql.ok ? "bg-emerald-600" : "bg-amber-500"
+          <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-2.5">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                health?.sql.ok ? "bg-emerald-500" : "bg-amber-500"
               }`}
-            >
-              <Database className="h-4 w-4" aria-hidden="true" />
-            </div>
+              aria-hidden="true"
+            />
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[var(--text-primary)]">
+              <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                 {health?.sql.ok
                   ? health.sql.database || "DGEMPRES91"
                   : "Previsualizacion"}
               </p>
-              <p
-                className={`truncate font-mono text-[10px] font-semibold ${
-                  health?.sql.ok
-                    ? "text-emerald-700 dark:text-emerald-300"
-                    : "text-amber-700 dark:text-amber-300"
-                }`}
-              >
+              <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
                 {health?.sql.ok
                   ? `En linea · ${health.sql.latest_date || "activo"}`
                   : "Sin conexion SQL"}

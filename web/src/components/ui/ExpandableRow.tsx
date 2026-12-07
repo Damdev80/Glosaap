@@ -98,7 +98,9 @@ export function CentroCostoPreviewPanel({
   onFilterToCentro,
 }: CentroCostoPreviewPanelProps) {
   const [openConceptoKey, setOpenConceptoKey] = useState<string | null>(null);
+  const [showAllConceptos, setShowAllConceptos] = useState(false);
   const conceptos = centro.conceptos || [];
+  const visibleConceptos = showAllConceptos ? conceptos : conceptos.slice(0, 5);
   const entidades = centro.entidades || [];
 
   // Facturas mas afectadas en este centro de costo (extraidas de los registros disponibles)
@@ -160,53 +162,54 @@ export function CentroCostoPreviewPanel({
 
       {/* 1. Conceptos / Motivos glosados */}
       <div>
-        <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
-          <Layers className="h-3.5 w-3.5" />
-          1. Conceptos glosados ({conceptos.length})
-        </p>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            <Layers className="h-3.5 w-3.5" />
+            1. Conceptos glosados ({conceptos.length})
+          </p>
+          {conceptos.length > 5 && (
+            <button
+              type="button"
+              onClick={() => setShowAllConceptos((prev) => !prev)}
+              className="focus-ring-clinical text-[11px] font-medium text-[#188DCC] hover:underline"
+            >
+              {showAllConceptos ? "Mostrar top 5" : `Ver todos (${conceptos.length})`}
+            </button>
+          )}
+        </div>
 
         {conceptos.length === 0 ? (
           <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-muted)]">
             Sin detalle de conceptos en el rango actual.
           </p>
         ) : (
-          <div className="max-h-64 overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]">
             <table className="w-full border-collapse text-left text-[11px]">
-              <thead className="sticky top-0 bg-[#E9F5FC]/80 text-[10px] font-bold uppercase text-[#0F5D88] dark:bg-[#10293E]/80 dark:text-[#67C8F5]">
-                <tr className="border-b border-[var(--border-default)]">
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2">
-                    Motivo
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2">
-                    Codigo / Concepto
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Glosas
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Facturas
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Valor Glosado
-                  </th>
-                  <th className="px-2.5 py-2 text-right">% Centro</th>
+              <thead className="bg-[var(--bg-surface-1)] text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)]">
+                  <th className="px-3 py-2">Motivo</th>
+                  <th className="px-3 py-2">Codigo / Concepto</th>
+                  <th className="px-3 py-2 text-right">Glosas</th>
+                  <th className="px-3 py-2 text-right">Facturas</th>
+                  <th className="px-3 py-2 text-right">Valor Glosado</th>
+                  <th className="px-3 py-2 text-right">% Centro</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {conceptos.slice(0, 15).map((con) => {
+                {visibleConceptos.map((con) => {
                   const key = `${con.codigo_concepto}::${con.nombre_concepto}`;
                   const isOpen = openConceptoKey === key;
                   const conEnts = con.entidades || [];
                   return (
                     <React.Fragment key={key}>
-                      <tr className="hover:bg-[var(--bg-surface-1)]">
-                        <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5">
+                      <tr className="hover:bg-[var(--bg-surface-1)]/60">
+                        <td className="px-3 py-2">
                           <SeverityChip
                             variant="motivo"
                             value={con.motivo_general_codigo}
                           />
                         </td>
-                        <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5">
+                        <td className="max-w-[420px] px-3 py-2">
                           <div className="flex items-center gap-1.5">
                             {conEnts.length > 0 && (
                               <button
@@ -224,27 +227,30 @@ export function CentroCostoPreviewPanel({
                                 {isOpen ? "-" : "+"}
                               </button>
                             )}
-                            <span className="font-mono font-semibold text-[var(--text-secondary)]">
+                            <span className="shrink-0 font-mono font-semibold text-[var(--text-secondary)]">
                               {con.codigo_concepto}
                             </span>
-                            <span className="truncate font-medium text-[var(--text-primary)]">
+                            <span
+                              title={con.nombre_concepto}
+                              className="truncate font-medium text-[var(--text-primary)]"
+                            >
                               {con.nombre_concepto}
                             </span>
                           </div>
                         </td>
-                        <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono tabular-nums">
+                        <td className="px-3 py-2 text-right font-mono tabular-nums">
                           {formatInt(con.cantidad_glosas)}
                         </td>
-                        <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono tabular-nums">
+                        <td className="px-3 py-2 text-right font-mono tabular-nums">
                           {formatInt(con.facturas_afectadas)}
                         </td>
                         <td
                           title={formatCop(con.total_valor_glosado)}
-                          className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-[var(--text-primary)]"
+                          className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
                         >
                           {formatCopCompact(con.total_valor_glosado)}
                         </td>
-                        <td className="px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-[var(--accent-primary)]">
+                        <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--accent-primary)]">
                           {formatPct(con.participacion_pct)}
                         </td>
                       </tr>
@@ -280,37 +286,29 @@ export function CentroCostoPreviewPanel({
       {/* 2. Entidades (mas abajo de Conceptos) + Top Facturas */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-7">
-          <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+          <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             <Building2 className="h-3.5 w-3.5" />
             2. Entidades (EPS / NIT) ({entidades.length})
           </p>
 
           <div className="overflow-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]">
             <table className="w-full border-collapse text-left text-[11px]">
-              <thead className="bg-teal-50/70 text-[10px] font-bold uppercase text-teal-800 dark:bg-teal-950/40 dark:text-teal-300">
-                <tr className="border-b border-[var(--border-default)]">
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2">
-                    NIT / Entidad
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Glosas
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Facturas
-                  </th>
-                  <th className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-right">
-                    Valor
-                  </th>
-                  <th className="px-2.5 py-2 text-right">% Centro</th>
+              <thead className="bg-[var(--bg-surface-1)] text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)]">
+                  <th className="px-3 py-2">NIT / Entidad</th>
+                  <th className="px-3 py-2 text-right">Glosas</th>
+                  <th className="px-3 py-2 text-right">Facturas</th>
+                  <th className="px-3 py-2 text-right">Valor</th>
+                  <th className="px-3 py-2 text-right">% Centro</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {entidades.map((ent) => (
                   <tr
                     key={`${ent.nit}::${ent.entidad}`}
-                    className="hover:bg-[var(--bg-surface-1)]"
+                    className="hover:bg-[var(--bg-surface-1)]/60"
                   >
-                    <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5">
+                    <td className="px-3 py-2">
                       <span className="font-semibold text-[var(--text-primary)]">
                         {ent.entidad}
                       </span>
@@ -318,19 +316,19 @@ export function CentroCostoPreviewPanel({
                         {ent.nit || "S/N"}
                       </span>
                     </td>
-                    <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono tabular-nums">
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">
                       {formatInt(ent.cantidad_glosas)}
                     </td>
-                    <td className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono tabular-nums">
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">
                       {formatInt(ent.facturas_afectadas)}
                     </td>
                     <td
                       title={formatCop(ent.total_valor_glosado)}
-                      className="border-r border-[var(--border-subtle)] px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-[var(--text-primary)]"
+                      className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
                     >
                       {formatCopCompact(ent.total_valor_glosado)}
                     </td>
-                    <td className="px-2.5 py-1.5 text-right font-mono font-bold tabular-nums text-[var(--sev-low-fg)]">
+                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--accent-primary)]">
                       {formatPct(ent.participacion_pct)}
                     </td>
                   </tr>
@@ -341,7 +339,7 @@ export function CentroCostoPreviewPanel({
         </div>
 
         <div className="xl:col-span-5">
-          <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+          <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             <FileText className="h-3.5 w-3.5" />
             Facturas mas afectadas ({topFacturas.length})
           </p>
@@ -359,7 +357,7 @@ export function CentroCostoPreviewPanel({
                     className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"
                   >
                     <div className="min-w-0">
-                      <p className="inline-block rounded-md bg-indigo-50 px-1.5 py-0.5 font-mono font-bold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      <p className="font-mono font-semibold text-[#188DCC]">
                         {fac.numero}
                       </p>
                       <p className="truncate text-[10px] text-[var(--text-muted)]">

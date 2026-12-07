@@ -1,8 +1,8 @@
 :root {
   /* === SUPERFICIES Y CAPAS TONALES (Modo Claro — Dirección A) === */
-  --bg-canvas: #f4f7fb;
-  --bg-surface-1: #f8fafc;
-  --bg-surface-2: #eef2f7;
+  --bg-canvas: #f8fafc;
+  --bg-surface-1: #f1f5f9;
+  --bg-surface-2: #e2e8f0;
   --bg-surface-elevated: #ffffff;
 
   /* === BORDES (elevación mínima por líneas finas 1px) === */
@@ -92,8 +92,8 @@
   --radius-surface: 14px;
   --radius-chip: 9999px;
   --shadow-none: none;
-  --shadow-card: 0 2px 10px -4px rgba(15, 27, 42, 0.06);
-  --shadow-popover: 0 10px 28px -10px rgba(15, 27, 42, 0.16);
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
+  --shadow-popover: 0 8px 24px -8px rgba(15, 23, 42, 0.12);
 
   /* === TOKENS DE MOTION === */
   --dur-fast: 150ms;
