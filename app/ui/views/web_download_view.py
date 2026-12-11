@@ -163,14 +163,20 @@ class WebDownloadView:
             description="Descarga automática de facturas objetadas desde el sistema Horus de Fomag"
         )
 
+        nueva_eps_card = self._create_eps_selection_card(
+            eps_name="Nueva EPS (SABI)",
+            color="#188DCC",
+            description="Descarga Glosas por servicio (ítem) desde SABI y unifica en un solo .xlsx"
+        )
+
         # Vista de selección (inicial)
         self.selection_view = ft.Column([
             self.header,
             ft.Row([
                 familiar_card,
-                ft.Container(width=30),
-                fomag_card
-            ], alignment=ft.MainAxisAlignment.CENTER),
+                fomag_card,
+                nueva_eps_card,
+            ], alignment=ft.MainAxisAlignment.CENTER, spacing=24, wrap=True),
             ft.Container(height=50)
         ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, visible=True)
 
@@ -519,6 +525,151 @@ class WebDownloadView:
             )
         )
 
+        # ========== NUEVA EPS (SABI) ==========
+        self.nueva_eps_usuario = ft.TextField(
+            label="Usuario",
+            hint_text="Ej: laconcepcion2",
+            border_color=ft.Colors.OUTLINE,
+            focused_border_color="#188DCC",
+            color=ft.Colors.ON_SURFACE,
+            label_style=ft.TextStyle(color=ft.Colors.ON_SURFACE),
+            height=50,
+            text_size=14,
+        )
+
+        self.nueva_eps_password = ft.TextField(
+            label="Contraseña",
+            password=True,
+            can_reveal_password=True,
+            border_color=ft.Colors.OUTLINE,
+            focused_border_color="#188DCC",
+            color=ft.Colors.ON_SURFACE,
+            label_style=ft.TextStyle(color=ft.Colors.ON_SURFACE),
+            height=50,
+            text_size=14,
+        )
+
+        self.nueva_eps_report_type = ft.Dropdown(
+            label="Tipo de reporte (SABI)",
+            value="glosas_servicio",
+            options=[
+                ft.dropdown.Option("glosas_servicio", "Glosas por servicio (ítem)"),
+                ft.dropdown.Option("glosas_encabezado", "Glosas por factura (encabezado)"),
+                ft.dropdown.Option("radicacion", "Radicación — detalle de facturas"),
+                ft.dropdown.Option("devoluciones", "Devoluciones por prestador"),
+            ],
+            border_color=ft.Colors.OUTLINE,
+            focused_border_color="#188DCC",
+            text_size=14,
+        )
+
+        self.nueva_eps_fecha_inicio = ft.TextField(
+            label="Desde (Radicación)",
+            hint_text="AAAA-MM-DD",
+            border_color=ft.Colors.OUTLINE,
+            focused_border_color="#188DCC",
+            color=ft.Colors.ON_SURFACE,
+            label_style=ft.TextStyle(color=ft.Colors.ON_SURFACE),
+            height=50,
+            text_size=14,
+            width=280,
+        )
+
+        self.nueva_eps_fecha_fin = ft.TextField(
+            label="Hasta (Radicación)",
+            hint_text="AAAA-MM-DD",
+            border_color=ft.Colors.OUTLINE,
+            focused_border_color="#188DCC",
+            color=ft.Colors.ON_SURFACE,
+            label_style=ft.TextStyle(color=ft.Colors.ON_SURFACE),
+            height=50,
+            text_size=14,
+            width=280,
+        )
+
+        self.nueva_eps_unificar = ft.Checkbox(
+            label="Segunda Fase: unificar archivos descargados en un solo .xlsx",
+            value=True,
+            label_style=ft.TextStyle(size=12, color=ft.Colors.ON_SURFACE),
+        )
+
+        self.nueva_eps_remember = ft.Checkbox(
+            label="Recordar credenciales",
+            value=False,
+            label_style=ft.TextStyle(size=12, color=ft.Colors.ON_SURFACE),
+        )
+
+        self.nueva_eps_forget_btn = ft.TextButton(
+            "Olvidar credenciales guardadas",
+            icon=ft.Icons.DELETE_OUTLINE,
+            on_click=self._confirm_forget_nueva_eps,
+            style=ft.ButtonStyle(color=ft.Colors.ON_SURFACE_VARIANT),
+        )
+
+        self.nueva_eps_status = ft.Text(
+            "",
+            size=12,
+            color=ft.Colors.ON_SURFACE_VARIANT,
+            text_align=ft.TextAlign.CENTER,
+            weight=ft.FontWeight.W_500,
+        )
+
+        self.nueva_eps_btn = ft.ElevatedButton(
+            "Iniciar Descarga",
+            on_click=self.download_nueva_eps,
+            bgcolor="#188DCC",
+            color=ft.Colors.SURFACE,
+            height=45,
+            width=200,
+            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+        )
+
+        self.nueva_eps_form = ft.Container(
+            content=ft.Column([
+                ft.Text(
+                    "Nueva EPS (SABI)",
+                    size=24,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.ON_SURFACE,
+                ),
+                ft.Container(width=60, height=3, bgcolor="#188DCC", border_radius=2),
+                ft.Container(height=15),
+                self.nueva_eps_usuario,
+                self.nueva_eps_password,
+                self.nueva_eps_report_type,
+                ft.Text(
+                    "SABI consulta mes a mes (máx. 31 días). Si indicas varios meses, "
+                    "se descargan por tramos y se unifican en un solo .xlsx. Vacío = mes actual.",
+                    size=11,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Row([
+                    self.nueva_eps_fecha_inicio,
+                    ft.Container(width=10),
+                    self.nueva_eps_fecha_fin,
+                ], alignment=ft.MainAxisAlignment.CENTER),
+                self.nueva_eps_unificar,
+                self.nueva_eps_remember,
+                self.nueva_eps_forget_btn,
+                ft.Container(height=15),
+                self.nueva_eps_btn,
+                ft.Container(height=10),
+                self.nueva_eps_status,
+            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12),
+            width=650,
+            padding=40,
+            bgcolor=ft.Colors.SURFACE,
+            border_radius=12,
+            border=ft.border.all(1, ft.Colors.OUTLINE_VARIANT),
+            shadow=ft.BoxShadow(
+                spread_radius=0,
+                blur_radius=15,
+                color=ft.Colors.with_opacity(0.06, ft.Colors.ON_SURFACE),
+                offset=ft.Offset(0, 2),
+            ),
+        )
+
         # Contenedor principal con header de navegación
         content = ft.Column([
             back_header,
@@ -563,6 +714,9 @@ class WebDownloadView:
             # Cargar credenciales guardadas
             self._load_familiar_credentials()
             self.form_view.controls.append(self.familiar_form)
+        elif eps_name == "Nueva EPS (SABI)":
+            self._load_nueva_eps_credentials()
+            self.form_view.controls.append(self.nueva_eps_form)
         else:  # Fomag
             # Cargar credenciales guardadas
             self._load_fomag_credentials()
@@ -588,6 +742,33 @@ class WebDownloadView:
             self.fomag_password.value = creds.get("password", "")
             self.fomag_remember.value = True
             self.page.update()
+
+    def _load_nueva_eps_credentials(self):
+        """Carga las credenciales guardadas de Nueva EPS (SABI)."""
+        creds = self.credential_manager.load_credentials("nueva_eps")
+        if creds:
+            self.nueva_eps_usuario.value = creds.get("username", "")
+            self.nueva_eps_password.value = creds.get("password", "")
+            self.nueva_eps_remember.value = True
+            self.page.update()
+
+    def _confirm_forget_nueva_eps(self, e):
+        """Antepone confirmación antes de eliminar credenciales de Nueva EPS."""
+        username = (self.nueva_eps_usuario.value or "").strip()
+        detail = f" (usuario '{username}')" if username else ""
+        def do_delete(ev):
+            self._forget_credentials("nueva_eps", self.update_nueva_eps_status)
+        AlertDialog.show_confirm(
+            self.page,
+            title="Olvidar credenciales",
+            message=(
+                f"¿Eliminar las credenciales guardadas de Nueva EPS{detail}?\n\n"
+                "Tendrás que escribirlas de nuevo la próxima vez."
+            ),
+            confirm_text="Eliminar",
+            cancel_text="Cancelar",
+            on_confirm=do_delete,
+        )
 
     def _confirm_forget_familiar(self, e):
         """Antepone confirmación antes de eliminar credenciales de Familiar."""
@@ -651,6 +832,11 @@ class WebDownloadView:
     def update_fomag_status(self, message):
         """Actualiza el estado de Fomag"""
         self.fomag_status.value = message
+        self.page.update()
+
+    def update_nueva_eps_status(self, message):
+        """Actualiza el estado de Nueva EPS (SABI)."""
+        self.nueva_eps_status.value = message
         self.page.update()
 
     def download_familiar(self, e):
@@ -833,6 +1019,104 @@ class WebDownloadView:
                 except Exception:
                     pass
                 self.fomag_btn.disabled = False
+                self.page.update()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def download_nueva_eps(self, e):
+        """Descarga reportes de Nueva EPS (SABI) y unifica en un solo .xlsx."""
+        if not all([
+            self.nueva_eps_usuario.value,
+            self.nueva_eps_password.value,
+        ]):
+            self.update_nueva_eps_status("Completa usuario y contraseña")
+            return
+
+        fecha_desde = (self.nueva_eps_fecha_inicio.value or "").strip() or None
+        fecha_hasta = (self.nueva_eps_fecha_fin.value or "").strip() or None
+        if bool(fecha_desde) != bool(fecha_hasta):
+            self.update_nueva_eps_status("Indica ambas fechas (Desde y Hasta) o ninguna")
+            return
+        if fecha_desde and fecha_hasta:
+            try:
+                from app.service.web_scraper.fomag_scraper import parse_fecha
+                from app.service.web_scraper.nueva_eps_scraper import dividir_rango_por_mes
+
+                _d, _h = parse_fecha(fecha_desde), parse_fecha(fecha_hasta)
+                dividir_rango_por_mes(_d, _h)
+            except ValueError as ve:
+                self.update_nueva_eps_status(f"{ve}")
+                return
+
+        if self.nueva_eps_remember.value:
+            self.credential_manager.save_credentials(
+                "nueva_eps",
+                self.nueva_eps_usuario.value,
+                self.nueva_eps_password.value,
+            )
+
+        self.nueva_eps_btn.disabled = True
+        self.update_nueva_eps_status("Iniciando sesion en Nueva EPS (VCO)...")
+
+        report_type = self.nueva_eps_report_type.value or "glosas_servicio"
+        unificar = bool(self.nueva_eps_unificar.value)
+
+        def worker():
+            t_start = datetime.now(UTC)
+            files_count = 0
+            is_success = False
+            err_msg = None
+            try:
+                from app.service.web_scraper import NuevaEpsScraper
+
+                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB"
+                try:
+                    os.makedirs(download_dir, exist_ok=True)
+                except Exception:
+                    download_dir = os.path.join(
+                        os.path.expanduser("~"), "Desktop", "descargas_nueva_eps"
+                    )
+                    os.makedirs(download_dir, exist_ok=True)
+                    self.update_nueva_eps_status(
+                        f"Sin acceso a red, guardando en: {download_dir}"
+                    )
+
+                scraper = NuevaEpsScraper(
+                    download_dir=download_dir,
+                    progress_callback=self.update_nueva_eps_status,
+                )
+                result = scraper.login_and_download(
+                    usuario=self.nueva_eps_usuario.value,
+                    contraseña=self.nueva_eps_password.value,
+                    fecha_desde=fecha_desde,
+                    fecha_hasta=fecha_hasta,
+                    report_type=report_type,
+                    unificar_excel=unificar,
+                )
+                is_success = bool(result.get("success", False))
+                files_count = result.get("files", 0)
+                self.update_nueva_eps_status(f"{result['message']}")
+            except Exception as ex:
+                err_msg = str(ex)
+                self.update_nueva_eps_status(f"Error: {err_msg}")
+            finally:
+                t_end = datetime.now(UTC)
+                try:
+                    from app.service.glosapp_api_client import api_client
+
+                    api_client.registrar_metricas({
+                        "modulo": "DESCARGA_WEB",
+                        "fase_operacion": "DESCARGA_NUEVA_EPS_SABI",
+                        "fecha_inicio": t_start.isoformat(),
+                        "fecha_fin": t_end.isoformat(),
+                        "duracion_segundos": (t_end - t_start).total_seconds(),
+                        "cantidad_items": files_count,
+                        "fue_exitosa": is_success,
+                        "mensaje_error": err_msg,
+                    })
+                except Exception:
+                    pass
+                self.nueva_eps_btn.disabled = False
                 self.page.update()
 
         threading.Thread(target=worker, daemon=True).start()

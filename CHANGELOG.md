@@ -6,6 +6,16 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.15.0] - 2026-12-11
+
+### ✨ Nuevas Características
+- **Descarga Web Automatizada Nueva EPS (SABI)**: Nuevo scraper `NuevaEpsScraper` integrado en **Descarga Web** (`neps.auditoriavco.com` → `Confirmo lectura` → `Recursos Externos` → `Ingresar a SABI` → `/reportes-radicacion`). Divide rangos multi-mes automáticamente por mes calendario (máx. 31 días) y soporta `Glosas por servicio (ítem)` y los demás reportes SABI.
+- **Segunda Fase — Unificación Automática a `.xlsx`**: Consolidación de todos los archivos `.csv`/`.xlsx` descargados en un solo archivo Excel (`.xlsx`) con encabezado estilizado, inmovilización de fila y autofiltro.
+
+### 🐛 Correcciones
+- **Notación de Miles de Millones (`MM`) en Dashboard Web**: Ajuste de `formatCopCompact()` en `web/src/lib/format.ts` para mostrar `$10.95MM` en lugar de `$10.95B` en cifras iguales o superiores a mil millones de pesos.
+
+
 ## [0.14.1] - 2026-12-07
 
 ### ✨ Nuevas Características

@@ -132,11 +132,9 @@ HELP_BY_VIEW: dict[str, dict[str, str]] = {
         "title": "Descarga web",
         "body": (
             "Método alterno al correo: descarga glosas desde los portales "
-            "(Familiar, Fomag) con tus credenciales. Fomag usa Cuentas "
-            "médicas → Informe prestador (Trazabilidad, Excel): máx. 14 días "
-            "por consulta; un rango mayor se descarga en varios tramos. El "
-            "CAPTCHA se resuelve a mano. Los archivos quedan listos para "
-            "procesar igual que los del correo."
+            "(Familiar, Fomag y Nueva EPS SABI) con tus credenciales. Fomag usa Cuentas "
+            "médicas → Informe prestador (máx. 14 días). Nueva EPS (SABI) ingresa "
+            "por Recursos Externos → SABI y unifica las descargas en un solo .xlsx."
         ),
     },
     "analytics": {

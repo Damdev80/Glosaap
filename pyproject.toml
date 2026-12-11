@@ -1,6 +1,6 @@
 [project]
 name = "glosaap"
-version = "0.14.1"
+version = "0.15.0"
 description = "Sistema de Gestión de Glosas Médicas"
 requires-python = ">=3.11"
 authors = [

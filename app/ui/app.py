@@ -1698,6 +1698,10 @@ def main(page: ft.Page):
             getattr(web_download_view, "familiar_fecha_fin", None),
             getattr(web_download_view, "fomag_usuario", None),
             getattr(web_download_view, "fomag_password", None),
+            getattr(web_download_view, "nueva_eps_usuario", None),
+            getattr(web_download_view, "nueva_eps_password", None),
+            getattr(web_download_view, "nueva_eps_fecha_inicio", None),
+            getattr(web_download_view, "nueva_eps_fecha_fin", None),
         ):
             if _candidate is not None:
                 _known_fields.append(_candidate)
