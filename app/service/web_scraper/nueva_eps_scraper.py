@@ -29,6 +29,7 @@ OTROS_RECURSOS_URL = "https://neps.auditoriavco.com/cuentas/OtrosRecursos/Index"
 SABI_REPORTES_URL = "https://sabi.auditoriavco.com/reportes-radicacion"
 
 REPORT_TYPES: dict[str, str] = {
+    "ambos": "Ambos: Glosas por servicio + Radicación (detalle)",
     "glosas_servicio": "Glosas por servicio (ítem)",
     "glosas_encabezado": "Glosas por factura (encabezado)",
     "radicacion": "Radicación — detalle de facturas",
@@ -238,13 +239,48 @@ class NuevaEpsScraper(BaseScraper):
         sabi_page.wait_for_load_state("networkidle", timeout=20_000)
         return sabi_page
 
+    def _descargar_tramo_reporte(
+        self,
+        sabi_page,
+        rep_code: str,
+        ini_str: str,
+        fin_str: str,
+    ) -> str | None:
+        """Consulta y descarga un tramo mensual para un tipo de reporte SABI."""
+        sabi_page.select_option("#r-reporte", rep_code)
+        sabi_page.fill("#r-desde", ini_str)
+        sabi_page.fill("#r-hasta", fin_str)
+        sabi_page.click("#r-consultar")
+        sabi_page.wait_for_timeout(1500)
+
+        descargar_btn = sabi_page.locator("#r-descargar")
+        enabled = False
+        for _ in range(45):
+            if not descargar_btn.is_disabled():
+                enabled = True
+                break
+            time.sleep(1)
+
+        if not enabled:
+            self.log(f"Sin datos descargables ({rep_code}) para {ini_str}..{fin_str}; continuando.")
+            return None
+
+        with sabi_page.expect_download(timeout=DESCARGA_TIMEOUT_MS) as dl_info:
+            descargar_btn.click()
+        download = dl_info.value
+        filename = download.suggested_filename or f"sabi_{rep_code}_{ini_str}_a_{fin_str}.csv"
+        dest = os.path.join(self.download_dir, filename)
+        download.save_as(dest)
+        self.log(f"Descargado ({rep_code}): {filename}")
+        return dest
+
     def login_and_download(
         self,
         usuario: str,
         contraseña: str,
         fecha_desde: str | date | None = None,
         fecha_hasta: str | date | None = None,
-        report_type: str = "glosas_servicio",
+        report_type: str = "ambos",
         unificar_excel: bool = True,
         headless: bool = True,
         **kwargs,
@@ -259,13 +295,18 @@ class NuevaEpsScraper(BaseScraper):
             hasta_dt = hoy
 
         tramos = dividir_rango_por_mes(desde_dt, hasta_dt)
+        report_codes = (
+            ["glosas_servicio", "radicacion"]
+            if report_type == "ambos"
+            else [report_type]
+        )
         report_label = REPORT_TYPES.get(report_type, report_type)
         self.log(
             f"Consultando Nueva EPS SABI ({report_label}): "
             f"{desde_dt} a {hasta_dt} ({len(tramos)} tramo(s))..."
         )
 
-        downloaded_files: list[str] = []
+        files_by_type: dict[str, list[str]] = {code: [] for code in report_codes}
         browser = None
         try:
             with sync_playwright() as p:
@@ -293,39 +334,18 @@ class NuevaEpsScraper(BaseScraper):
                 self._aceptar_modal_lectura(page)
                 sabi_page = self._ingresar_a_sabi(context, page)
 
-                for idx, (tramo_ini, tramo_fin) in enumerate(tramos, start=1):
-                    ini_str = tramo_ini.strftime("%Y-%m-%d")
-                    fin_str = tramo_fin.strftime("%Y-%m-%d")
-                    self.log(f"[{idx}/{len(tramos)}] Consultando {ini_str} a {fin_str}...")
-
-                    sabi_page.select_option("#r-reporte", report_type)
-                    sabi_page.fill("#r-desde", ini_str)
-                    sabi_page.fill("#r-hasta", fin_str)
-                    sabi_page.click("#r-consultar")
-                    sabi_page.wait_for_timeout(1500)
-
-                    descargar_btn = sabi_page.locator("#r-descargar")
-                    enabled = False
-                    for _ in range(45):
-                        if not descargar_btn.is_disabled():
-                            enabled = True
-                            break
-                        time.sleep(1)
-
-                    if not enabled:
-                        self.log(f"Sin datos descargables para {ini_str}..{fin_str}; continuando.")
-                        continue
-
-                    with sabi_page.expect_download(timeout=DESCARGA_TIMEOUT_MS) as dl_info:
-                        descargar_btn.click()
-                    download = dl_info.value
-                    filename = download.suggested_filename or (
-                        f"sabi_{report_type}_{ini_str}_a_{fin_str}.csv"
-                    )
-                    dest = os.path.join(self.download_dir, filename)
-                    download.save_as(dest)
-                    downloaded_files.append(dest)
-                    self.log(f"Descargado: {filename}")
+                for rep_code in report_codes:
+                    for idx, (tramo_ini, tramo_fin) in enumerate(tramos, start=1):
+                        ini_str = tramo_ini.strftime("%Y-%m-%d")
+                        fin_str = tramo_fin.strftime("%Y-%m-%d")
+                        self.log(
+                            f"[{rep_code} {idx}/{len(tramos)}] Consultando {ini_str} a {fin_str}..."
+                        )
+                        dest = self._descargar_tramo_reporte(
+                            sabi_page, rep_code, ini_str, fin_str
+                        )
+                        if dest:
+                            files_by_type[rep_code].append(dest)
 
                 browser.close()
                 browser = None
@@ -335,52 +355,64 @@ class NuevaEpsScraper(BaseScraper):
                     browser.close()
                 except Exception:
                     pass
+            all_dl = [p for paths in files_by_type.values() for p in paths]
             return {
                 "success": False,
-                "files": len(downloaded_files),
-                "downloaded_paths": downloaded_files,
+                "files": len(all_dl),
+                "downloaded_paths": all_dl,
                 "unified_xlsx": None,
+                "unified_files": {},
                 "message": f"Error en Nueva EPS (SABI): {exc}",
             }
 
+        downloaded_files = [p for paths in files_by_type.values() for p in paths]
         if not downloaded_files:
             return {
                 "success": False,
                 "files": 0,
                 "downloaded_paths": [],
                 "unified_xlsx": None,
+                "unified_files": {},
                 "message": "La consulta finalizo sin archivos descargados para el rango indicado.",
             }
 
-        unified_path: str | None = None
+        unified_files: dict[str, str] = {}
         total_rows = 0
         if unificar_excel:
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            xlsx_name = (
-                f"NuevaEPS_SABI_{report_type}_{desde_dt.strftime('%Y%m%d')}_"
-                f"a_{hasta_dt.strftime('%Y%m%d')}_{ts}.xlsx"
-            )
-            unified_target = os.path.join(self.download_dir, xlsx_name)
-            unified_path, total_rows = unificar_archivos_descargados(
-                downloaded_files,
-                unified_target,
-            )
-            self.log(
-                f"Segunda Fase completada: {len(downloaded_files)} archivo(s) "
-                f"unificados en {xlsx_name} ({total_rows} filas)."
-            )
+            for rep_code, paths in files_by_type.items():
+                if not paths:
+                    continue
+                xlsx_name = (
+                    f"NuevaEPS_SABI_{rep_code}_{desde_dt.strftime('%Y%m%d')}_"
+                    f"a_{hasta_dt.strftime('%Y%m%d')}_{ts}.xlsx"
+                )
+                unified_target = os.path.join(self.download_dir, xlsx_name)
+                out_path, rows_count = unificar_archivos_descargados(paths, unified_target)
+                unified_files[rep_code] = out_path
+                total_rows += rows_count
+                self.log(
+                    f"Segunda Fase ({rep_code}): {len(paths)} CSV(s) unificados en "
+                    f"{xlsx_name} ({rows_count} filas)."
+                )
 
+        primary_xlsx = (
+            unified_files.get("glosas_servicio")
+            or next(iter(unified_files.values()), None)
+        )
+        names_txt = ", ".join(os.path.basename(p) for p in unified_files.values())
         return {
             "success": True,
             "files": len(downloaded_files),
             "downloaded_paths": downloaded_files,
-            "unified_xlsx": unified_path,
+            "unified_xlsx": primary_xlsx,
+            "unified_files": unified_files,
             "total_rows": total_rows,
             "message": (
                 f"Descarga completada: {len(downloaded_files)} CSV(s)"
                 + (
-                    f" unificados en {os.path.basename(unified_path)} ({total_rows} filas)."
-                    if unified_path
+                    f" unificados en {names_txt} ({total_rows} filas)."
+                    if unified_files
                     else "."
                 )
             ),

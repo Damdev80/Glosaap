@@ -551,8 +551,12 @@ class WebDownloadView:
 
         self.nueva_eps_report_type = ft.Dropdown(
             label="Tipo de reporte (SABI)",
-            value="glosas_servicio",
+            value="ambos",
             options=[
+                ft.dropdown.Option(
+                    "ambos",
+                    "Ambos: Glosas por servicio + Radicación (recomendado)",
+                ),
                 ft.dropdown.Option("glosas_servicio", "Glosas por servicio (ítem)"),
                 ft.dropdown.Option("glosas_encabezado", "Glosas por factura (encabezado)"),
                 ft.dropdown.Option("radicacion", "Radicación — detalle de facturas"),
@@ -1058,7 +1062,7 @@ class WebDownloadView:
         self.nueva_eps_btn.disabled = True
         self.update_nueva_eps_status("Iniciando sesion en Nueva EPS (VCO)...")
 
-        report_type = self.nueva_eps_report_type.value or "glosas_servicio"
+        report_type = self.nueva_eps_report_type.value or "ambos"
         unificar = bool(self.nueva_eps_unificar.value)
 
         def worker():
@@ -1095,7 +1099,31 @@ class WebDownloadView:
                 )
                 is_success = bool(result.get("success", False))
                 files_count = result.get("files", 0)
-                self.update_nueva_eps_status(f"{result['message']}")
+                unified_files = result.get("unified_files") or {}
+                if is_success and unificar and unified_files.get("glosas_servicio"):
+                    self.update_nueva_eps_status(
+                        "Validando facturas, cruzando SQL y generando Objeciones..."
+                    )
+                    from app.service.processors import NuevaEpsProcessor
+
+                    proc = NuevaEpsProcessor()
+                    input_list = [
+                        p
+                        for k in ("glosas_servicio", "radicacion")
+                        for p in [unified_files.get(k)]
+                        if p
+                    ]
+                    df_proc, _ok_msgs, _err_msgs = proc.process(input_list)
+                    if df_proc is not None and not df_proc.empty:
+                        saved = proc.save_results(df_proc, download_dir)
+                        names = ", ".join(os.path.basename(s) for s in saved)
+                        self.update_nueva_eps_status(
+                            f"{result['message']} | Generados: {names}"
+                        )
+                    else:
+                        self.update_nueva_eps_status(f"{result['message']}")
+                else:
+                    self.update_nueva_eps_status(f"{result['message']}")
             except Exception as ex:
                 err_msg = str(ex)
                 self.update_nueva_eps_status(f"Error: {err_msg}")

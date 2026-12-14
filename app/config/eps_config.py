@@ -154,11 +154,13 @@ class NuevaEps(EpsInfo):
         super().__init__(
             name="Nueva EPS",
             icon="",
-            description="Nueva EPS",
+            description="Nueva EPS (SABI)",
             filter_value="nuevaeps",
             filter_type="keyword",
-            processor_class=None,  # Pendiente de implementar
-            enabled=False
+            processor_class="NuevaEpsProcessor",
+            enabled=True,
+            image_path=os.path.join(ASSETS_DIR, "img", "eps", "nuevaeps.png"),
+            homologador_file="nueva_eps",
         )
 
 

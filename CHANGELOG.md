@@ -6,6 +6,16 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.16.0] - 2026-12-14
+
+### ✨ Nuevas Características
+- **Descarga Dual Simultánea en Nueva EPS (SABI)**: Opción por defecto `Ambos: Glosas por servicio + Radicación` en `NuevaEpsScraper` y `WebDownloadView` para descargar `glosas_servicio` y `radicacion` en una sola sesión y procesarlos automáticamente al finalizar.
+- **Procesador `NuevaEpsProcessor` con Validación Cruzada y Cascada SQL**:
+  - Validación por factura comparando `sum(valor_glosa)` de `glosas_servicio` vs `valor_objecion` de `radicacion`, unificando conceptos duplicados (`//`) y validando contra SQL Server.
+  - Nuevo `DghSqlGlosasProvider.fetch_factura_items(num_factura)` con fallback `SLNFACTUR2` → `ADNINGRES1` y homologación en cascada de 3 niveles sobre `SLNSERPRO` (Código IPS/CUPS, Valor ±`$100`, Nombre `>= 75%`).
+  - Cruce contra `nueva_eps_homologador.xlsx` y generación de `NUEVA_EPS_consolidado_<ts>.xlsx` (hojas `Consolidado` y `Validacion_Facturas`) + `Objeciones_NUEVA_EPS_<ts>.xlsx` (15 columnas estándar).
+
+
 ## [0.15.0] - 2026-12-11
 
 ### ✨ Nuevas Características

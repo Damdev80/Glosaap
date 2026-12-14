@@ -227,6 +227,17 @@ HELP_BY_EPS: dict[str, dict[str, str]] = {
             "• Salida: PREVISORA_REGISTRO_<ts>.xlsx y Objeciones_PREvisora_<ts>.xlsx."
         ),
     },
+    "nuevaeps": {
+        "title": "Reglas de procesamiento: Nueva EPS (SABI)",
+        "body": (
+            "• Entrada: archivos SABI 'Glosas por servicio (ítem)' y 'Radicación — detalle de facturas'.\n"
+            "• Validación cruzada: compara la suma de ítems por factura contra valor_objecion; "
+            "si hay duplicados con el mismo valor en la factura, unifica conceptos (//) y valida con SQL Server.\n"
+            "• Cascada SQL (3 niveles sobre SLNSERPRO): 1) Código IPS/CUPS, 2) Valor (±$100), 3) Nombre (>=75%).\n"
+            "• Homologación: cruza codigo_servicio en nueva_eps_homologador.xlsx.\n"
+            "• Salida: NUEVA_EPS_consolidado_<ts>.xlsx y Objeciones_NUEVA_EPS_<ts>.xlsx."
+        ),
+    },
 }
 
 

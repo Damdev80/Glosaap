@@ -891,6 +891,74 @@ class DghSqlGlosasProvider:
         finally:
             conn.close()
 
+    def fetch_factura_items(self, num_factura: str) -> list[dict[str, Any]]:
+        """Trae todos los items facturados (servicios y medicamentos) de una factura DGH."""
+        doc = _clean_text(num_factura).upper()
+        if not doc:
+            return []
+
+        def _build_sql(join_clause: str) -> str:
+            return (
+                "SELECT "
+                "cxc.OID AS OidCXC, "
+                "cxc.CXCDOCUME AS NumeroFactura, "
+                "fac.ADNINGRESO AS OidIngreso, "
+                "ser.OID AS OidSerPro, "
+                "CASE WHEN ser.SERMEDICA = 1 THEN 'Medicamento/Insumo' ELSE 'Servicio' END AS TipoItem, "
+                "COALESCE(ips.SIPCODIGO, pro.IPRCODIGO) AS CodigoIPS_Producto, "
+                "ips.SIPCODCUP AS CodigoCUPS, "
+                "ser.SERDESSER AS NombreServicioProducto, "
+                "ser.SERCANTID AS Cantidad, "
+                "ser.SERVALENT AS ValorUnitarioEntidad, "
+                "ser.SERTOTENT AS ValorTotalEntidad, "
+                "ser.SERVALPRO AS ValorServicio, "
+                "cc.CCCODIGO AS CodigoCentroCosto, "
+                "cc.CCNOMBRE AS NombreCentroCosto "
+                "FROM CRNCXC cxc WITH (NOLOCK) "
+                "INNER JOIN SLNFACTUR fac WITH (NOLOCK) ON fac.OID = cxc.SLNFACTUR "
+                f"INNER JOIN SLNSERPRO ser WITH (NOLOCK) ON {join_clause} "
+                "LEFT JOIN SLNSERHOJ sh WITH (NOLOCK) ON sh.OID = ser.OID "
+                "LEFT JOIN GENSERIPS ips WITH (NOLOCK) ON ips.OID = sh.GENSERIPS1 "
+                "LEFT JOIN SLNPROHOJ ph WITH (NOLOCK) ON ph.OID = ser.OID "
+                "LEFT JOIN INNPRODUC pro WITH (NOLOCK) ON pro.OID = ph.INNPRODUC1 "
+                "LEFT JOIN CTNCENCOS cc WITH (NOLOCK) ON cc.OID = ser.CTCENCOS1 "
+                "WHERE cxc.CXCDOCUME = ? "
+                "ORDER BY ser.SERMEDICA, ser.SERDESSER"
+            )
+
+        conn = self._connect()
+        try:
+            cur = conn.cursor()
+            cur.execute(_build_sql("ser.SLNFACTUR2 = fac.OID"), (doc,))
+            rows = cur.fetchall()
+            if not rows:
+                cur.execute(_build_sql("ser.ADNINGRES1 = fac.ADNINGRESO"), (doc,))
+                rows = cur.fetchall()
+
+            items: list[dict[str, Any]] = []
+            for r in rows:
+                items.append(
+                    {
+                        "OidCXC": r[0],
+                        "NumeroFactura": _clean_text(r[1]),
+                        "OidIngreso": r[2],
+                        "OidSerPro": r[3],
+                        "TipoItem": _clean_text(r[4]),
+                        "CodigoIPS_Producto": _clean_text(r[5]),
+                        "CodigoCUPS": _clean_text(r[6]),
+                        "NombreServicioProducto": _clean_text(r[7]),
+                        "Cantidad": float(r[8] or 0),
+                        "ValorUnitarioEntidad": float(r[9] or 0),
+                        "ValorTotalEntidad": float(r[10] or 0),
+                        "ValorServicio": float(r[11] or 0),
+                        "CodigoCentroCosto": _clean_text(r[12]),
+                        "NombreCentroCosto": _clean_text(r[13]),
+                    }
+                )
+            return items
+        finally:
+            conn.close()
+
     def __call__(
         self,
         fecha_desde: str,

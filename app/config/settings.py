@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Versión actual de la aplicación (seguir semver: MAJOR.MINOR.PATCH)
 # Actualizar manualmente en cada release
-APP_VERSION = "0.15.0"
+APP_VERSION = "0.16.0"
 
 # Nombre de la aplicación
 APP_NAME = "Glosaap"
@@ -69,6 +69,8 @@ HOMOLOGADOR_FILES = {
     # Previsora: homologador real Previsora_homologador.xlsx
     # (CODIGO PREVISORA -> codigo homologado).
     "previsora": os.path.join(NETWORK_PATHS["homologador"], "Previsora_homologador.xlsx"),
+    # Nueva EPS (SABI): codigo_servicio -> Codigo homologado.
+    "nueva_eps": os.path.join(NETWORK_PATHS["homologador"], "nueva_eps_homologador.xlsx"),
 }
 
 # ==================== CONFIGURACIÓN IMAP ====================
