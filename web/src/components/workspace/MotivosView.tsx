@@ -91,9 +91,15 @@ export function MotivosView({ state, onClearTableFilters, onResetFilters }: Moti
     motivosFiltered,
     motivosFiltersActive,
   } = state;
-  const clearFilters = motivoCatFilter !== "TODOS"
-    ? () => { setMotivoCatFilter("TODOS"); }
-    : onClearTableFilters;
+  const hasLocalFilters = motivoCatFilter !== "TODOS" || table.hasFilters;
+  const clearFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          setMotivoCatFilter("TODOS");
+          table.clearFilters();
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div className="space-y-3">
@@ -117,6 +123,7 @@ export function MotivosView({ state, onClearTableFilters, onResetFilters }: Moti
         <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] p-0.5">
           <button
             type="button"
+            aria-pressed={motivosView === "tabla"}
             onClick={() => setMotivosView("tabla")}
             className={`focus-ring-clinical inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               motivosView === "tabla"
@@ -129,6 +136,7 @@ export function MotivosView({ state, onClearTableFilters, onResetFilters }: Moti
           </button>
           <button
             type="button"
+            aria-pressed={motivosView === "torta"}
             onClick={() => setMotivosView("torta")}
             className={`focus-ring-clinical inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
               motivosView === "torta"
@@ -148,7 +156,7 @@ export function MotivosView({ state, onClearTableFilters, onResetFilters }: Moti
             {motivosFiltered.length === 0 ? (
               <StateMessage
                 variant="empty"
-                onClearTableFilters={table.hasFilters ? table.clearFilters : clearFilters}
+                onClearTableFilters={clearFilters}
                 onResetFilters={onResetFilters}
               />
             ) : (

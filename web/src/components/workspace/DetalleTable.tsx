@@ -2,7 +2,7 @@
 
 import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
 import type { EmptyActions } from "./shared";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, X } from "lucide-react";
 import type { LocalTableFilters, RegistroGlosa } from "@/lib/types";
@@ -48,6 +48,16 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [detalleSemaforo, setDetalleSemaforo] = useState("TODOS");
   const [detalleCentro, setDetalleCentro] = useState("TODOS");
@@ -154,7 +164,13 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     try {
       await navigator.clipboard.writeText(facturas.join(", "));
       setCopiedNotice(true);
-      setTimeout(() => setCopiedNotice(false), 1800);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedNotice(false);
+      }, 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -224,6 +240,13 @@ export function DetalleTable({ state, onClearTableFilters, onResetFilters }: Det
     setDetalleTipoServ("TODOS");
     table.clearFilters();
   }
+  const clearTableFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          clearLocalFilters();
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div>
@@ -304,7 +327,7 @@ export function DetalleTable({ state, onClearTableFilters, onResetFilters }: Det
       <DataTable
         label="Detalle de glosas de esta página"
         table={table}
-        onClearTableFilters={hasLocalFilters ? clearLocalFilters : onClearTableFilters}
+        onClearTableFilters={clearTableFilters}
         onResetFilters={onResetFilters}
         leadingHeader={
           <th className="w-10 px-3 py-2.5 text-center">

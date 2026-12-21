@@ -50,12 +50,17 @@ const conciliacionesColumns: TableColumn<ConciliacionItem>[] = [
   { label: "Pendiente", value: r => r.valor_pendiente, right: true },
 ];
 
+const EMPTY_PENDIENTES: InventarioPendienteItem[] = [];
+const EMPTY_ACEPTACION: AceptacionCentroCostoItem[] = [];
+const EMPTY_CONCILIACIONES: ConciliacionItem[] = [];
+
 interface GestionResultadosViewProps {
   data: InventarioGestionResponse | null;
   loading: boolean;
   error: string | null;
   sqlDown: boolean;
   onRetry: () => void;
+  onResetFilters?: () => void;
 }
 
 type SubTab = "pendiente" | "aceptacion" | "conciliacion";
@@ -66,6 +71,7 @@ export function GestionResultadosView({
   error,
   sqlDown,
   onRetry,
+  onResetFilters,
 }: GestionResultadosViewProps) {
   const [subTab, setSubTab] = useState<SubTab>("pendiente");
   const [searchTerm, setSearchTerm] = useState("");
@@ -75,10 +81,35 @@ export function GestionResultadosView({
   const acepRes = data?.aceptacion_y_tramite?.resumen;
   const concRes = data?.conciliaciones?.resumen;
 
+  const pendientesSource = data?.inventario_pendiente?.pendientes ?? EMPTY_PENDIENTES;
+  const aceptacionSource = data?.aceptacion_y_tramite?.por_centro_costo ?? EMPTY_ACEPTACION;
+  const conciliacionesSource = data?.conciliaciones?.detalle ?? EMPTY_CONCILIACIONES;
+
+  const pendienteKeyByRow = useMemo(
+    () =>
+      new Map<InventarioPendienteItem, string>(
+        pendientesSource.map((row, idx) => [row, String(idx)])
+      ),
+    [pendientesSource]
+  );
+  const aceptacionKeyByRow = useMemo(
+    () =>
+      new Map<AceptacionCentroCostoItem, string>(
+        aceptacionSource.map((row, idx) => [row, String(idx)])
+      ),
+    [aceptacionSource]
+  );
+  const conciliacionKeyByRow = useMemo(
+    () =>
+      new Map<ConciliacionItem, string>(
+        conciliacionesSource.map((row, idx) => [row, String(idx)])
+      ),
+    [conciliacionesSource]
+  );
+
   const filteredPendientes = useMemo(() => {
-    const rows = data?.inventario_pendiente?.pendientes ?? [];
     const q = searchTerm.trim().toLowerCase();
-    return rows.filter((r) => {
+    return pendientesSource.filter((r) => {
       if (semaforoFilter !== "TODOS" && r.semaforo_termino !== semaforoFilter) {
         return false;
       }
@@ -90,15 +121,15 @@ export function GestionResultadosView({
         r.nit_entidad.toLowerCase().includes(q)
       );
     });
-  }, [data, searchTerm, semaforoFilter]);
+  }, [pendientesSource, searchTerm, semaforoFilter]);
 
   const pendientes = useTableRows(filteredPendientes, pendientesColumns);
 
-  const aceptacion = useTableRows(data?.aceptacion_y_tramite?.por_centro_costo ?? [], aceptacionColumns);
+  const aceptacion = useTableRows(aceptacionSource, aceptacionColumns);
 
-  const conciliaciones = useTableRows(data?.conciliaciones?.detalle ?? [], conciliacionesColumns);
+  const conciliaciones = useTableRows(conciliacionesSource, conciliacionesColumns);
 
-  if ((!data && !error) || (loading && data?.connected === false)) {
+  if (loading || (!data && !error)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -149,7 +180,7 @@ export function GestionResultadosView({
           exactTooltip="Recepciones pendientes sin trámite cuya fecha de glosa supera o está a 3 días o menos de cumplir los 15 días hábiles en Colombia."
         />
         <KpiCard
-          label="Glosas Aceptadas (Pérdida)"
+          label="Objeciones aceptadas (pérdida)"
           value={acepRes?.valor_aceptado ?? 0}
           formatter={formatCopCompact}
           subtitle={`Tasa aceptación: ${formatPct(acepRes?.tasa_aceptacion_pct ?? 0)} · NC: ${formatCopCompact(acepRes?.valor_nota_credito ?? 0)}`}
@@ -210,6 +241,7 @@ export function GestionResultadosView({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            aria-pressed={subTab === "pendiente"}
             onClick={() => setSubTab("pendiente")}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               subTab === "pendiente"
@@ -218,10 +250,11 @@ export function GestionResultadosView({
             }`}
           >
             <Clock className="h-3.5 w-3.5" />
-            Inventario Pendiente ({formatInt(data?.inventario_pendiente?.pendientes?.length ?? 0)})
+            Inventario Pendiente ({formatInt(pendientesSource.length)})
           </button>
           <button
             type="button"
+            aria-pressed={subTab === "aceptacion"}
             onClick={() => setSubTab("aceptacion")}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               subTab === "aceptacion"
@@ -230,10 +263,11 @@ export function GestionResultadosView({
             }`}
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
-            Aceptadas y Levantadas ({formatInt(data?.aceptacion_y_tramite?.por_centro_costo?.length ?? 0)})
+            Aceptadas y Levantadas ({formatInt(aceptacionSource.length)})
           </button>
           <button
             type="button"
+            aria-pressed={subTab === "conciliacion"}
             onClick={() => setSubTab("conciliacion")}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               subTab === "conciliacion"
@@ -242,7 +276,7 @@ export function GestionResultadosView({
             }`}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Conciliaciones ({formatInt(data?.conciliaciones?.detalle?.length ?? 0)})
+            Conciliaciones ({formatInt(conciliacionesSource.length)})
           </button>
         </div>
 
@@ -281,9 +315,10 @@ export function GestionResultadosView({
                 ? () => { setSearchTerm(""); setSemaforoFilter("TODOS"); }
                 : undefined
             }
+            onResetFilters={onResetFilters}
           >
             {(item) => (
-              <tr key={`${item.id_glosa}-${item.numero_factura}`} className="hover:bg-[var(--bg-surface-1)]/60">
+              <tr key={pendienteKeyByRow.get(item) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                 <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
                   {item.id_glosa}
                 </td>
@@ -332,11 +367,12 @@ export function GestionResultadosView({
             <DataTable
               label="Aceptación y levantamiento por centro"
               table={aceptacion}
+              onResetFilters={onResetFilters}
             >
               {(cc) => {
                 const pctAcep = cc.valor_objetado > 0 ? (cc.valor_aceptado / cc.valor_objetado) * 100 : 0;
                 return (
-                  <tr key={cc.codigo_centro_costo} className="hover:bg-[var(--bg-surface-1)]/60">
+                  <tr key={aceptacionKeyByRow.get(cc) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                     <td className="px-3 py-2 font-mono font-semibold">{cc.codigo_centro_costo}</td>
                     <td className="px-3 py-2 font-medium text-[var(--text-primary)]">{cc.nombre_centro_costo}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{formatInt(cc.tramites)}</td>
@@ -369,9 +405,10 @@ export function GestionResultadosView({
           <DataTable
             label="Conciliaciones"
             table={conciliaciones}
+            onResetFilters={onResetFilters}
           >
             {(c) => (
-              <tr key={`${c.numero_conciliacion}-${c.numero_factura}`} className="hover:bg-[var(--bg-surface-1)]/60">
+              <tr key={conciliacionKeyByRow.get(c) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                 <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
                   {c.numero_conciliacion}
                 </td>

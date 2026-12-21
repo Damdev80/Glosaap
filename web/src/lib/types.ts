@@ -423,6 +423,7 @@ export interface RecaudoEntidadItem {
   facturas: number;
   valor_facturado: number;
   valor_glosado: number;
+  valor_devuelto?: number;
   saldo_actual: number;
   abonos_totales: number;
   recaudo_caja_periodo: number;
@@ -477,6 +478,7 @@ export interface RecaudoReincidenciaResponse {
       total_facturas: number;
       valor_facturado: number;
       valor_glosado: number;
+      valor_devuelto?: number;
       saldo_actual: number;
       abonos_totales: number;
       recaudo_caja_periodo: number;

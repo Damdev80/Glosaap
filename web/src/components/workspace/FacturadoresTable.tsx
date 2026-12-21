@@ -60,9 +60,14 @@ export function FacturadoresTable({ state, onClearTableFilters, onResetFilters }
     facturadoresFiltered,
     facturadoresFiltersActive,
   } = state;
-  const clearFilters = facturadorSearch.trim() !== ""
-    ? () => { setFacturadorSearch(""); }
-    : onClearTableFilters;
+  const hasLocalFilters = facturadorSearch.trim() !== "";
+  const clearFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          setFacturadorSearch("");
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div>

@@ -78,7 +78,14 @@ export default function HomePage() {
     reportSqlDown,
     fetchReport,
     debounceSearch,
+    cancelSearchDebounce,
   } = useReportData(setQuery);
+
+  useEffect(() => {
+    return () => {
+      cancelSearchDebounce();
+    };
+  }, [cancelSearchDebounce]);
 
   const {
     data: analytics,
@@ -253,6 +260,7 @@ export default function HomePage() {
   });
 
   const handleQueryChange = (patch: Partial<ReportQueryState>) => {
+    cancelSearchDebounce();
     const next = { ...query, ...patch };
     setQuery(next);
     setPage(1);
@@ -271,11 +279,13 @@ export default function HomePage() {
         void fetchReport(query, next, 1, pageSize);
       });
     } else {
+      cancelSearchDebounce();
       void fetchReport(query, next, 1, pageSize);
     }
   };
 
   const handleResetAll = () => {
+    cancelSearchDebounce();
     const nextQuery = { ...query, entidad_filter: "TODAS" };
     setQuery(nextQuery);
     setLocalFilters(DEFAULT_LOCAL_FILTERS);
@@ -294,6 +304,7 @@ export default function HomePage() {
   const clearEntity = query.entidad_filter !== "TODAS" ? handleResetAll : undefined;
 
   const handleApplyPreset = (preset: SavedFilterView) => {
+    cancelSearchDebounce();
     const nextQuery = { ...query, ...preset.query };
     const nextLocal = { ...localFilters, ...preset.localFilters };
     setQuery(nextQuery);
@@ -341,7 +352,6 @@ export default function HomePage() {
           }
         }}
         onSelectEntidad={(filterKey) => {
-          setActiveSection("informe");
           handleQueryChange({ entidad_filter: filterKey });
         }}
         onSearchChange={(val) => {
@@ -378,7 +388,6 @@ export default function HomePage() {
           }}
           onClearSearch={() => handleLocalFiltersChange({ search: "" })}
           onEntidadChange={(filterKey) => {
-            if (activeSection !== "informe") setActiveSection("informe");
             handleQueryChange({ entidad_filter: filterKey });
           }}
           onToggleShortcuts={() => setShortcutsOpen((p) => !p)}
@@ -413,25 +422,28 @@ export default function HomePage() {
                 onResetAll={handleResetAll}
               />
 
-              {reportError && (
-                <StateMessage
-                  variant="error"
-                  sqlDown={reportSqlDown}
-                  message={reportError}
-                  onRetry={refreshActiveSection}
-                />
-              )}
-
-              {/* Content or Shape-Accurate Skeletons */}
-              {reportLoading && !report ? (
+              {/* Content, Error, or Shape-Accurate Skeletons */}
+              {/* Esqueleto solo en la primera carga; en recargas se atenúa el contenido actual. */}
+              {!report && !reportError ? (
                 <div className="space-y-4">
                   <KpiStripSkeleton />
                   <InsightBannerSkeleton />
                   <ParetoChartSkeleton />
                   <TableRowsSkeleton rows={7} />
                 </div>
-              ) : report && !reportError ? (
-                tableTab === "centros" ? (
+              ) : reportError ? (
+                <StateMessage
+                  variant="error"
+                  sqlDown={reportSqlDown}
+                  message={reportError}
+                  onRetry={refreshActiveSection}
+                />
+              ) : report ? (
+                <div
+                  aria-busy={reportLoading}
+                  className={reportLoading ? "pointer-events-none opacity-60 transition-opacity" : "transition-opacity"}
+                >
+                {tableTab === "centros" ? (
                   <CentrosCostoScreen
                     report={report}
                     filters={localFilters}
@@ -459,7 +471,8 @@ export default function HomePage() {
                       }
                     />
                   </div>
-                )
+                )}
+                </div>
               ) : null}
             </div>
 
@@ -490,6 +503,7 @@ export default function HomePage() {
               error={devolucionesError}
               sqlDown={devolucionesSqlDown}
               onRetry={refreshActiveSection}
+              onResetFilters={clearEntity}
             />
           </div>
         ) : activeSection === "inventario" ? (
@@ -500,6 +514,7 @@ export default function HomePage() {
               error={inventarioError}
               sqlDown={inventarioSqlDown}
               onRetry={refreshActiveSection}
+              onResetFilters={clearEntity}
             />
           </div>
         ) : activeSection === "recaudo" ? (
@@ -510,26 +525,37 @@ export default function HomePage() {
               error={recaudoError}
               sqlDown={recaudoSqlDown}
               onRetry={refreshActiveSection}
+              onResetFilters={clearEntity}
             />
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col p-5 lg:p-6">
-            {analyticsError && (
+            {!analytics && !analyticsError ? (
+              <div className="space-y-4">
+                <KpiStripSkeleton />
+                <TableRowsSkeleton rows={6} />
+              </div>
+            ) : analyticsError || analytics?.connected === false ? (
               <StateMessage
                 variant="error"
-                sqlDown={analyticsSqlDown}
-                message={analyticsError}
+                sqlDown={analyticsSqlDown || (!analyticsError && analytics?.connected === false)}
+                message={
+                  analyticsError ||
+                  analytics?.status_message ||
+                  "No se pudo completar la consulta."
+                }
                 onRetry={refreshActiveSection}
               />
+            ) : (
+              <AnalyticsSection
+                mode={activeSection}
+                data={analytics}
+                loading={analyticsLoading}
+                days={analyticsDays}
+                onDaysChange={(nextDays) => setAnalyticsDays(nextDays)}
+                onRefresh={() => void fetchAnalytics(analyticsDays, true)}
+              />
             )}
-            <AnalyticsSection
-              mode={activeSection}
-              data={analytics}
-              loading={analyticsLoading}
-              days={analyticsDays}
-              onDaysChange={(nextDays) => setAnalyticsDays(nextDays)}
-              onRefresh={() => void fetchAnalytics(analyticsDays, true)}
-            />
           </div>
         )}
       </div>
