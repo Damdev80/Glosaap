@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -53,6 +53,7 @@ export function RecaudoReincidenciaView({
   const [compromisosLocal, setCompromisosLocal] = useState<CompromisoItem[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [causal, setCausal] = useState("");
   const [centroCosto, setCentroCosto] = useState("");
@@ -63,12 +64,19 @@ export function RecaudoReincidenciaView({
   const compromisos = compromisosLocal ?? data?.compromisos ?? [];
   const recRes = data?.recaudo?.resumen;
 
+  // Server data changed: drop any locally cached list
+  useEffect(() => {
+    setCompromisosLocal(null);
+    setActionError(null);
+  }, [data?.compromisos]);
+
   const refreshCompromisos = async () => {
     const resp = await fetch("/api/v1/glosas/compromisos", { cache: "no-store" });
-    if (resp.ok) {
-      const json = (await resp.json()) as { items: CompromisoItem[] };
-      setCompromisosLocal(json.items);
+    if (!resp.ok) {
+      throw new Error(`No se pudo recargar la lista de compromisos (HTTP ${resp.status})`);
     }
+    const json = (await resp.json()) as { items: CompromisoItem[] };
+    setCompromisosLocal(json.items);
   };
 
   const handleCreateCompromiso = async (e: React.FormEvent) => {
@@ -105,23 +113,52 @@ export function RecaudoReincidenciaView({
     }
   };
 
+  const readErrorDetail = async (resp: Response, fallback: string): Promise<string> => {
+    try {
+      const body = (await resp.json()) as { detail?: string | { message?: string } };
+      if (typeof body.detail === "string" && body.detail) return body.detail;
+      if (body.detail && typeof body.detail === "object" && body.detail.message) {
+        return body.detail.message;
+      }
+    } catch {
+      // body is not JSON
+    }
+    return `${fallback} (HTTP ${resp.status})`;
+  };
+
   const handleEstadoChange = async (id: number, nextEstado: string) => {
-    const resp = await fetch(`/api/v1/glosas/compromisos/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ estado: nextEstado }),
-    });
-    if (resp.ok) {
+    setActionError(null);
+    try {
+      const resp = await fetch(`/api/v1/glosas/compromisos/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ estado: nextEstado }),
+      });
+      if (!resp.ok) {
+        throw new Error(await readErrorDetail(resp, "No se pudo actualizar el estado"));
+      }
       await refreshCompromisos();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "No se pudo actualizar el estado del compromiso"
+      );
     }
   };
 
   const handleDelete = async (id: number) => {
-    const resp = await fetch(`/api/v1/glosas/compromisos/${id}`, {
-      method: "DELETE",
-    });
-    if (resp.ok) {
+    setActionError(null);
+    try {
+      const resp = await fetch(`/api/v1/glosas/compromisos/${id}`, {
+        method: "DELETE",
+      });
+      if (!resp.ok) {
+        throw new Error(await readErrorDetail(resp, "No se pudo eliminar el compromiso"));
+      }
       await refreshCompromisos();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "No se pudo eliminar el compromiso"
+      );
     }
   };
 
@@ -485,6 +522,11 @@ export function RecaudoReincidenciaView({
           </form>
 
           <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]">
+            {actionError && (
+              <p role="alert" className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-xs text-rose-500">
+                {actionError}
+              </p>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">

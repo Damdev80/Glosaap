@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Building2, ChevronRight, FileText, Layers } from "lucide-react";
-import type { RegistroGlosa, ResumenCentroCosto } from "@/lib/types";
+import type { ResumenCentroCosto } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import {
   TRANSITION_BASE,
@@ -88,13 +88,11 @@ export function ExpandableRow({
 
 interface CentroCostoPreviewPanelProps {
   centro: ResumenCentroCosto;
-  registros: RegistroGlosa[];
   onFilterToCentro?: (centroName: string) => void;
 }
 
 export function CentroCostoPreviewPanel({
   centro,
-  registros,
   onFilterToCentro,
 }: CentroCostoPreviewPanelProps) {
   const [openConceptoKey, setOpenConceptoKey] = useState<string | null>(null);
@@ -103,29 +101,8 @@ export function CentroCostoPreviewPanel({
   const visibleConceptos = showAllConceptos ? conceptos : conceptos.slice(0, 5);
   const entidades = centro.entidades || [];
 
-  // Facturas mas afectadas en este centro de costo (extraidas de los registros disponibles)
-  const ccNameUpper = centro.nombre_centro_costo.trim().toUpperCase();
-  const facturasMap = new Map<
-    string,
-    { numero: string; entidad: string; glosas: number; valor: number }
-  >();
-  for (const r of registros) {
-    if (String(r.centro_costo || "").trim().toUpperCase() !== ccNameUpper) continue;
-    const fac = String(r.numero_factura || "").trim();
-    if (!fac) continue;
-    const prev = facturasMap.get(fac) || {
-      numero: fac,
-      entidad: r.entidad_eps || "SIN ENTIDAD",
-      glosas: 0,
-      valor: 0,
-    };
-    prev.glosas += 1;
-    prev.valor += Number(r.valor_glosado || 0);
-    facturasMap.set(fac, prev);
-  }
-  const topFacturas = Array.from(facturasMap.values())
-    .sort((a, b) => b.valor - a.valor)
-    .slice(0, 5);
+  // Facturas mas afectadas: calculadas por el backend sobre todos los registros
+  const topFacturas = centro.top_facturas ?? [];
 
   const density =
     centro.facturas_afectadas > 0
@@ -347,21 +324,18 @@ export function CentroCostoPreviewPanel({
           <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)]">
             {topFacturas.length === 0 ? (
               <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">
-                Sin muestra de facturas en la pagina cargada.
+                Sin facturas destacadas para este centro de costo.
               </p>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
                 {topFacturas.map((fac) => (
                   <div
-                    key={fac.numero}
+                    key={fac.numero_factura}
                     className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"
                   >
                     <div className="min-w-0">
                       <p className="font-mono font-semibold text-[#188DCC]">
-                        {fac.numero}
-                      </p>
-                      <p className="truncate text-[10px] text-[var(--text-muted)]">
-                        {fac.entidad} · {fac.glosas} glosas
+                        {fac.numero_factura}
                       </p>
                     </div>
                     <span
