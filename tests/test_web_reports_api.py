@@ -175,7 +175,8 @@ def test_health_endpoint_does_not_leak_secrets():
 
 def test_report_endpoint_returns_req3_breakdowns_filters_and_pagination():
     client = _build_test_client()
-    resp = client.get("/api/v1/glosas/report", params={"periodicity": "TRIMESTRAL", "page": 1, "page_size": 50})
+    params = {"periodicity": "PERSONALIZADO", "fecha_desde": "2026-10-01", "fecha_hasta": "2026-11-30"}
+    resp = client.get("/api/v1/glosas/report", params={**params, "page": 1, "page_size": 50})
     assert resp.status_code == 200
     data = resp.json()
 
@@ -207,7 +208,7 @@ def test_report_endpoint_returns_req3_breakdowns_filters_and_pagination():
     # Filtro por tipo_servicio=Medicamento
     filtered = client.get(
         "/api/v1/glosas/report",
-        params={"periodicity": "TRIMESTRAL", "tipo_servicio": "Medicamento"},
+        params={**params, "tipo_servicio": "Medicamento"},
     )
     assert filtered.status_code == 200
     f_data = filtered.json()
@@ -888,3 +889,21 @@ def test_sql_motivo_overrides_legacy_numeric_code_and_center_codes_are_distinct(
     centers = {row["codigo_centro_costo"]: row for row in data["resumen_por_centro_costo"]}
     assert centers["CC01"]["top_facturas"] == [{"numero_factura": "FAC-5001", "valor": 120000.0}]
     assert centers["CC02"]["serie_mensual"] == [{"mes": "2026-11", "valor": 300000.0}]
+
+
+def test_monthly_differences_fill_gaps_and_tolerate_bad_cut():
+    from datetime import date
+
+    from app.api.web_reports_api import _build_monthly_differences, _parse_iso_date
+
+    regs = [
+        {"fecha_glosa": "2026-01-10", "valor_glosado": 100.0, "numero_factura": "F1"},
+        {"fecha_glosa": "2026-03-05", "valor_glosado": 50.0, "numero_factura": "F2"},
+    ]
+    rows, _ = _build_monthly_differences(regs, date(2026, 1, 1), date(2026, 3, 31))
+    assert [r["mes"] for r in rows] == ["2026-01", "2026-02", "2026-03"]
+    assert rows[1]["total_valor_glosado"] == 0
+    assert _parse_iso_date("21/12/2026") is None
+    rows_bad, _ = _build_monthly_differences(regs, None, None)
+    assert [r["mes"] for r in rows_bad] == ["2026-01", "2026-02", "2026-03"]
+    assert _build_monthly_differences([], None, None)[0] == []

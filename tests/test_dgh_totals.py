@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
-from app.api.web_reports_api import create_app
+from app.api.web_reports_api import _enrich_and_collect_filters, create_app
 from app.service import dgh_sql_provider as dgh
 from app.service.dgh_sql.expressions import _SQL_ES_DEVOLUCION, _SQL_ES_GLOSA
 from app.service.glosas_report_exporter import ExternalGlosasReportService, GlosasReportExporter
@@ -62,7 +62,47 @@ def test_population_and_recaudo_subqueries(sql):
         assert "JOIN CRNCONOBJ con" in query
         assert "con.CCOTIPCON IN (0, 1)" in query
         assert "con.CCOTIPCON = 0" not in query
-        assert _SQL_ES_GLOSA not in query
+        assert _SQL_ES_GLOSA not in query.split("WHERE", 1)[1]
+
+
+def test_reincidencia_excludes_returns_before_counting(sql):
+    provider, cursor = sql
+    provider.fetch_recaudo_y_reincidencia(*DATES)
+    query, params = cursor.queries[-1]
+    where = query.split("WHERE", 1)[1].split("GROUP BY", 1)[0]
+    assert f"AND {_SQL_ES_GLOSA}" in where
+    # Una glosa más dos devoluciones de la misma causal no generan reincidencia.
+    with closing(sqlite3.connect(":memory:")) as db:
+        assert db.execute(f"""
+            WITH rec(CROESTADO, CROFECOBJ, CROESTCXC, CCOTIPCON) AS (
+                VALUES (1, ?, NULL, 0), (1, ?, 0, 0), (1, ?, 1, 1)
+            )
+            SELECT COUNT(*) FROM rec JOIN rec con ON rec.CROESTCXC IS con.CROESTCXC
+            WHERE {where} HAVING COUNT(*) >= 2
+        """, [params[0]] * 3 + params).fetchall() == []
+
+
+def test_recaudo_separates_returns_without_losing_invoices(sql):
+    provider, cursor = sql
+    cursor.fetchall = Mock(side_effect=[
+        [("1", "MIXTA", 1, 100, 20, 60, 30, 25, 10, 5, 15),
+         ("2", "DEVUELTA", 1, 200, 0, 200, 0, 0, 0, 0, 80)],
+        [], [],
+    ])
+    client = TestClient(create_app(sql_provider=provider, compromisos_store=Mock(list_compromisos=lambda: [])))
+    response = client.get("/api/v1/glosas/recaudo-reincidencia", params={"fecha_desde": DATES[0], "fecha_hasta": DATES[1]})
+    assert response.status_code == 200
+    query = " ".join(cursor.queries[0][0].split())
+    assert f"SUM(CASE WHEN {_SQL_ES_GLOSA} THEN det.CROVALOBJ ELSE 0 END) AS ValorGlosado" in query
+    assert f"SUM(CASE WHEN {_SQL_ES_DEVOLUCION} THEN det.CROVALOBJ ELSE 0 END) AS ValorDevuelto" in query
+    assert "SUM(ISNULL(obj.ValorDevuelto, 0)) AS ValorDevuelto" in query
+    recaudo = response.json()["recaudo"]
+    assert [(r["valor_glosado"], r["valor_devuelto"]) for r in recaudo["por_entidad"]] == [(20, 15), (0, 80)]
+    assert recaudo["resumen"] == {
+        "total_facturas": 2, "valor_facturado": 300, "valor_glosado": 20, "valor_devuelto": 95,
+        "saldo_actual": 260, "abonos_totales": 30, "recaudo_caja_periodo": 25, "traslados_pagos": 10,
+        "notas_credito": 5, "recaudo_efectivo": 40, "tasa_recaudo_pct": 13.33,
+    }
 
 
 def test_only_breakdowns_filter_out_returns(sql):
@@ -144,12 +184,61 @@ def test_mixed_population_uses_sql_case_once_per_item(mixed_records):
     center, = result["resumen_por_centro_costo"]
     assert center["serie_mensual"] == [{"mes": "2026-10", "valor": 9000}]
     assert center["top_facturas"] == [{"numero_factura": "G1", "valor": 9000}]
-    # Todas las tablas, filtros y detalle deben coincidir con el corte sin devoluciones.
+    # El selector global incluye también las EPS con solo devoluciones.
     only_glosas = query(mixed_records[2:])
-    for key in only_glosas.keys() - {"meta", "kpis"}:
+    for key in only_glosas.keys() - {"meta", "kpis", "entidades_catalogo_nit"}:
         assert result[key] == only_glosas[key], key
     for key in ("cantidad_vencidas", "cantidad_por_vencer", "valor_en_riesgo_vencimiento"):
         assert kpis[key] == only_glosas["kpis"][key]
+
+
+def test_builder_and_api_share_return_classification():
+    records = [
+        {"TipoObjecion": " Devolución ", "valor_glosado": 10},
+        {"tipo_objecion": "DEVOLUCION", "valor_glosado": 20},
+        {"tipo_objecion": "  ", "motivo_general_codigo": "DE", "valor_glosado": 30},
+        {"TipoObjecion": "Glosa", "motivo_general_codigo": "DE", "valor_glosado": 40},
+    ]
+    report = ExternalGlosasReportService().build_report_from_records(records, "MENSUAL", *DATES)
+    assert (report.cantidad_devoluciones, report.valor_devoluciones, report.valor_total_glosado) == (3, 60, 40)
+    enriched, filters = _enrich_and_collect_filters(records)
+    assert [r["valor_glosado"] for r in enriched] == [40]
+    assert [r["motivo_general_codigo"] for r in report.registros] == ["DE"]
+    assert [m["codigo"] for m in filters["motivos_general"]] == ["DE"]
+
+
+def test_global_catalog_includes_eps_with_only_returns(mixed_records):
+    records = [{**r, "nit_entidad": "1" if r["TipoObjecion"] == "Glosa" else "2"} for r in mixed_records]
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: records)
+    client = TestClient(create_app(report_service=service))
+    params = {"fecha_desde": DATES[0], "fecha_hasta": DATES[1], "group_by_entity": "plan"}
+    data = client.get("/api/v1/glosas/report", params=params).json()
+    catalog = {e["filter_key"]: e["cantidad_glosas"] for e in data["entidades_catalogo_nit"]}
+    assert catalog == {"NIT:1": 1, "NIT:2": 0}
+    assert [e["nit"] for e in data["resumen_por_entidad"]] == ["1"]
+    selected = client.get("/api/v1/glosas/report", params={**params, "entidad_filter": "NIT:2"}).json()
+    assert selected["registros_page"]["items"] == []
+    assert selected["kpis"]["valor_devoluciones"] == 70000
+
+
+def test_monthly_differences_include_empty_months_and_returns_across_years():
+    records = [
+        {"fecha_glosa": "2026-11-02", "numero_factura": "G1", "valor_glosado": 50},
+        {"fecha_glosa": "2026-12-05", "tipo_objecion": "Devolucion", "valor_glosado": 200},
+        {"fecha_glosa": "2027-01-12", "numero_factura": "G2", "valor_glosado": 80},
+    ]
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: records)
+    client = TestClient(create_app(report_service=service))
+    params = {"fecha_desde": "2026-10-15", "fecha_hasta": "2027-02-03"}
+    data = client.get("/api/v1/glosas/report", params=params).json()
+    rows = data["diferencias_mensuales"]
+    assert [r["mes"] for r in rows] == ["2026-10", "2026-11", "2026-12", "2027-01", "2027-02"]
+    assert [r["total_valor_glosado"] for r in rows] == [0, 50, 0, 80, 0]
+    assert [r["dif_valor_glosado"] for r in rows] == [None, 50, -50, 80, -80]
+    assert [r["variacion_valor_pct"] for r in rows] == [None, None, -100, None, -100]
+    assert rows[2]["cantidad_glosas"] == rows[2]["facturas_afectadas"] == 0
+    assert rows[3]["dif_glosas"] == rows[3]["dif_facturas"] == 1
+    assert data["diferencias_mensuales_resumen"]["total_meses"] == 5
 
 
 def test_only_returns_after_entity_and_date_filters(mixed_records):
