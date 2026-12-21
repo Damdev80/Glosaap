@@ -529,6 +529,10 @@ def _to_iso_date(value: Any) -> date | None:
 # ==================== SERVICIO DE INFORME ====================
 
 
+class SqlUnavailableError(RuntimeError):
+    """El proveedor de informes no está disponible."""
+
+
 class ExternalGlosasReportService:
     """Orquesta la consulta, normalización y agregación de glosas desde una tabla externa."""
 
@@ -565,7 +569,7 @@ class ExternalGlosasReportService:
         grouping = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
         entidad_raw = str(entidad_filter or "").strip()
         entidad_clean = entidad_raw.upper()
-        filter_entidad = entidad_clean not in ("", "TODAS", "ALL", "NONE")
+        filter_entidad = entidad_clean not in ("", "TODAS", "TODOS", "ALL", "NONE")
 
         normalized: list[dict[str, Any]] = []
         for idx, row in enumerate(records or [], start=1):
@@ -621,7 +625,7 @@ class ExternalGlosasReportService:
             else:
                 dias_fg = (fecha_obj - fecha_fac_obj).days if (fecha_obj and fecha_fac_obj) else None
             codigo_glosa_val = str(self.schema.resolve_value(row, "codigo_glosa", "")).strip()
-            motivo_gen_cod, _ = classify_motivo_general(codigo_glosa_val)
+            motivo_gen_cod, _ = classify_motivo_general(row.get("MotivoGeneralCodigo") or codigo_glosa_val)
 
             normalized.append(
                 {
@@ -926,7 +930,7 @@ class ExternalGlosasReportService:
                     cc_map[cc_nom]["total_valor_glosado"] += val_g
 
                 if not has_mot:
-                    cod_mot, lbl_mot = classify_motivo_general(r.get("codigo_glosa") or "")
+                    cod_mot, lbl_mot = classify_motivo_general(r["motivo_general_codigo"])
                     if cod_mot not in mot_map:
                         mot_map[cod_mot] = {
                             "codigo_motivo": cod_mot,
@@ -1092,10 +1096,7 @@ class ExternalGlosasReportService:
         mode: str = "rolling",
         group_by_entity: str = "entidad",
     ) -> ExternalGlosasReportData:
-        """
-        Obtiene los datos del periodo indicado desde el proveedor externo (si está conectado)
-        o genera datos de previsualización consistentes si el origen SQL no está disponible.
-        """
+        """Consulta el período. La previsualización requiere GLOSA_ALLOW_PREVIEW=1."""
         period_key = str(periodicity or "MENSUAL").strip().upper()
         grouping = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
         calc_desde, calc_hasta = PeriodRangeCalculator.calculate_range(period_key, mode=mode)
@@ -1103,69 +1104,39 @@ class ExternalGlosasReportService:
         f_desde = (_to_iso_date(fecha_desde) or calc_desde).isoformat()
         f_hasta = (_to_iso_date(fecha_hasta) or calc_hasta).isoformat()
 
-        if self.custom_query_fn is not None:
-            supports_grouping = bool(getattr(self.custom_query_fn, "supports_entity_grouping", False))
-            try:
-                if supports_grouping:
-                    raw_records = self.custom_query_fn(  # type: ignore[call-arg]
-                        f_desde, f_hasta, entidad_filter, group_by_entity=grouping
-                    )
-                else:
-                    raw_records = self.custom_query_fn(f_desde, f_hasta, entidad_filter)
+        provider = self.custom_query_fn
+        breakdowns = None
+        preview = False
+        try:
+            if provider is None:
+                raise SqlUnavailableError("No hay un proveedor SQL configurado.")
+            options = {"group_by_entity": grouping} if getattr(provider, "supports_entity_grouping", False) else {}
+            raw_records = provider(f_desde, f_hasta, entidad_filter, **options)
+            fetch_bd = getattr(provider, "fetch_breakdowns", None)
+            if callable(fetch_bd):
+                breakdowns = fetch_bd(f_desde, f_hasta, entidad_filter, **options)
+        except Exception as ex:
+            if os.getenv("GLOSA_ALLOW_PREVIEW") != "1":
+                raise SqlUnavailableError("SQL no disponible. Intente consultar el informe más tarde.") from ex
+            preview = True
+            raw_records = self._generate_preview_records(f_desde, f_hasta)
+            note = "Modo previsualizacion (SQL no disponible)."
+        else:
+            note = (
+                "Conectado a SQL Server"
+                if raw_records
+                else "Conectado a SQL Server (0 registros encontrados para este rango de fechas)"
+            )
 
-                breakdowns = None
-                fetch_bd = getattr(self.custom_query_fn, "fetch_breakdowns", None)
-                if callable(fetch_bd):
-                    try:
-                        if supports_grouping:
-                            breakdowns = fetch_bd(
-                                f_desde, f_hasta, entidad_filter, group_by_entity=grouping
-                            )
-                        else:
-                            breakdowns = fetch_bd(f_desde, f_hasta, entidad_filter)
-                    except Exception as bd_ex:
-                        logger.warning("No se pudieron cargar desgloses SQL adicionales: %s", bd_ex)
-
-                note = (
-                    "Conectado a SQL Server"
-                    if raw_records
-                    else "Conectado a SQL Server (0 registros encontrados para este rango de fechas)"
-                )
-                return self.build_report_from_records(
-                    records=raw_records,
-                    periodicity=period_key,
-                    fecha_desde=f_desde,
-                    fecha_hasta=f_hasta,
-                    entidad_filter=entidad_filter,
-                    is_preview_data=False,
-                    source_note=note,
-                    breakdowns=breakdowns,
-                    group_by_entity=grouping,
-                )
-            except Exception as ex:
-                logger.warning("Fallo consulta SQL externa, usando fallback de previsualizacion: %s", ex)
-                preview_records = self._generate_preview_records(f_desde, f_hasta)
-                return self.build_report_from_records(
-                    records=preview_records,
-                    periodicity=period_key,
-                    fecha_desde=f_desde,
-                    fecha_hasta=f_hasta,
-                    entidad_filter=entidad_filter,
-                    is_preview_data=True,
-                    source_note=f"Modo previsualizacion (SQL no disponible: {ex})",
-                    group_by_entity=grouping,
-                )
-
-        # Datos de previsualización mientras se configura proveedor externo
-        preview_records = self._generate_preview_records(f_desde, f_hasta)
         return self.build_report_from_records(
-            records=preview_records,
+            records=raw_records,
             periodicity=period_key,
             fecha_desde=f_desde,
             fecha_hasta=f_hasta,
             entidad_filter=entidad_filter,
-            is_preview_data=True,
-            source_note="Modo previsualizacion (sin proveedor SQL conectado).",
+            is_preview_data=preview,
+            source_note=note,
+            breakdowns=breakdowns,
             group_by_entity=grouping,
         )
 

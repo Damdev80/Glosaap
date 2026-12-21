@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import io
+from datetime import date
+from unittest.mock import Mock
 
 import openpyxl
 from fastapi.testclient import TestClient
 
-from datetime import date
-
+from app.api.cache import TTLCache
 from app.api.web_reports_api import create_app
 from app.service.compromisos_store import CompromisosStore
 from app.service.glosas_report_exporter import (
@@ -239,10 +240,8 @@ def test_analytics_overview_online_and_offline():
 
     offline_client = _build_test_client(mercurio_online=False)
     off_resp = offline_client.get("/api/v1/analytics/overview")
-    assert off_resp.status_code == 200
-    off_data = off_resp.json()
-    assert off_data["connected"] is False
-    assert off_data["lotes"] == []
+    assert off_resp.status_code == 503
+    assert off_resp.json()["detail"]["code"] == "SQL_UNAVAILABLE"
 
 
 def test_fase1_colombian_business_days_and_causal_category():
@@ -510,6 +509,10 @@ def test_fase3_recaudo_reincidencia_and_compromisos_crud(tmp_path):
     assert patch_resp.status_code == 200
     assert patch_resp.json()["item"]["estado"] == "CUMPLIDO"
 
+    cached = client.get("/api/v1/glosas/recaudo-reincidencia")
+    assert cached.headers["X-Cache"] == "HIT"
+    assert cached.json()["compromisos"][0]["estado"] == "CUMPLIDO"
+
     # Eliminar compromiso
     del_resp = client.delete(f"/api/v1/glosas/compromisos/{created_id}")
     assert del_resp.status_code == 200
@@ -593,3 +596,165 @@ def test_devoluciones_endpoint(tmp_path):
     assert body["resumen"]["vencidas"] == 1
     assert body["detalle"][0]["semaforo_termino"] == "VENCIDA"
     assert body["por_motivo"][0]["codigo_concepto"] == "DE4401"
+
+
+def test_unavailable_data_returns_503_and_preview_requires_opt_in(monkeypatch):
+    monkeypatch.delenv("GLOSA_ALLOW_PREVIEW", raising=False)
+    failed = Mock(side_effect=RuntimeError("detalle interno"))
+    sql = Mock()
+    sql.fetch_devoluciones = sql.fetch_inventario_y_gestion = sql.fetch_recaudo_y_reincidencia = failed
+    mercurio = _FakeMercurioClient()
+    mercurio.get_lotes = failed
+    service = ExternalGlosasReportService(custom_query_fn=failed)
+    client = TestClient(create_app(report_service=service, sql_provider=sql, mercurio_client=mercurio))
+    for endpoint in (
+        "glosas/report", "glosas/export/excel", "glosas/export/pdf", "glosas/devoluciones",
+        "glosas/inventario-gestion", "glosas/recaudo-reincidencia", "analytics/overview",
+    ):
+        response = client.get(f"/api/v1/{endpoint}")
+        assert response.status_code == 503
+        assert response.headers["X-Cache"] == "MISS"
+        detail = response.json()["detail"]
+        assert detail["code"] == "SQL_UNAVAILABLE"
+        assert detail["message"]
+        assert "detalle interno" not in response.text
+    assert failed.call_count == 7
+
+    monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
+    preview = client.get("/api/v1/glosas/report")
+    assert preview.status_code == 200
+    assert preview.json()["meta"]["is_preview_data"] is True
+    assert "detalle interno" not in preview.text
+    monkeypatch.delenv("GLOSA_ALLOW_PREVIEW")
+    assert client.get("/api/v1/glosas/report").status_code == 503
+
+
+def test_empty_report_is_success_and_not_preview():
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: [])
+    response = TestClient(create_app(report_service=service)).get("/api/v1/glosas/report")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["meta"]["is_preview_data"] is False
+    assert data["kpis"]["valor_total_glosado"] == 0
+    assert data["registros_page"]["items"] == []
+
+
+def test_report_cache_shared_with_exports_and_independent_of_page_and_search():
+    clock = Mock(return_value=0)
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: _sample_records())
+    service.fetch_report = Mock(wraps=service.fetch_report)
+    client = TestClient(create_app(report_service=service, cache=TTLCache(ttl=30, clock=clock)))
+    params = {"periodicity": "PERSONALIZADO", "fecha_desde": "2026-10-01", "fecha_hasta": "2026-11-30"}
+
+    def get(endpoint="report", **kwargs):
+        response = client.get(f"/api/v1/glosas/{endpoint}", params={**params, **kwargs})
+        assert response.status_code == 200
+        return response
+
+    first = get(periodicity=" personalizado ", group_by_entity="ENTIDAD", entidad_filter=" TODAS ", page_size=1)
+    assert first.headers["X-Cache"] == "MISS"
+    second = get(page=2, page_size=1)
+    assert second.headers["X-Cache"] == "HIT"
+    assert second.json()["registros_page"]["items"] != first.json()["registros_page"]["items"]
+    filtered = get(search="FAC-5002", tipo_servicio="Consulta")
+    assert filtered.headers["X-Cache"] == "HIT"
+    assert filtered.json()["registros_page"]["total_filtered"] == 1
+    assert get("export/excel").headers["X-Cache"] == "HIT"
+    assert get("export/pdf").headers["X-Cache"] == "HIT"
+    assert service.fetch_report.call_count == 1
+    assert get(refresh=1).headers["X-Cache"] == "MISS"
+    assert service.fetch_report.call_count == 2
+    clock.return_value = 30
+    assert get().headers["X-Cache"] == "MISS"
+    assert get(entidad_filter="MUTUAL").headers["X-Cache"] == "MISS"
+    assert get(entidad_filter=" MUTUAL ").headers["X-Cache"] == "HIT"
+    assert get(group_by_entity="plan").headers["X-Cache"] == "MISS"
+    assert get(mode="calendar").headers["X-Cache"] == "MISS"
+    assert get(fecha_hasta="2026-11-01").headers["X-Cache"] == "MISS"
+    assert service.fetch_report.call_count == 7
+
+
+def test_cache_sections_and_analytics_leave_provider_data_intact():
+    sql = Mock()
+    detail = {"fecha_glosa": "2026-10-01"}
+    sql.fetch_inventario_y_gestion.return_value = {"inventario_pendiente": {"pendientes": [detail]}}
+    sql.fetch_devoluciones.return_value = {"detalle": [detail]}
+    sql.fetch_recaudo_y_reincidencia.return_value = {"reincidencia": []}
+    mercurio = Mock(wraps=_FakeMercurioClient())
+    store = Mock()
+    store.list_compromisos.return_value = []
+    client = TestClient(create_app(sql_provider=sql, mercurio_client=mercurio, compromisos_store=store,
+                                   cache=TTLCache(ttl=60)))
+    for endpoint, loader in (
+        ("glosas/devoluciones", sql.fetch_devoluciones),
+        ("glosas/inventario-gestion", sql.fetch_inventario_y_gestion),
+        ("glosas/recaudo-reincidencia", sql.fetch_recaudo_y_reincidencia),
+        ("analytics/overview", mercurio.get_lotes),
+    ):
+        url = f"/api/v1/{endpoint}"
+        assert client.get(url).headers["X-Cache"] == "MISS"
+        assert client.get(url).headers["X-Cache"] == "HIT"
+        assert client.get(url, params={"refresh": 1}).headers["X-Cache"] == "MISS"
+        assert loader.call_count == 2
+    assert store.list_compromisos.call_count == 3
+    assert "compromisos" not in sql.fetch_recaudo_y_reincidencia.return_value
+    assert "semaforo_termino" not in detail
+    assert "resumen" not in sql.fetch_devoluciones.return_value
+
+
+def test_cost_center_series_and_top_five_use_all_records():
+    base = _sample_records()[0]
+    records = [
+        {**base, "numero_factura": f"F{i}", "valor_glosado": i * 10}
+        for i in range(1, 7)
+    ]
+    records.append({**base, "fecha_glosa": "2026-11-01", "numero_factura": "F1", "valor_glosado": 55})
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: records)
+    client = TestClient(create_app(report_service=service))
+    response = client.get("/api/v1/glosas/report", params={
+        "periodicity": "PERSONALIZADO", "fecha_desde": "2026-10-01", "fecha_hasta": "2026-11-30",
+        "page_size": 1, "page": 1, "search": "F1",
+    })
+    data = response.json()
+    assert len(data["registros_page"]["items"]) == 1
+    assert data["registros_page"]["total_records"] == 7
+    center = data["resumen_por_centro_costo"][0]
+    assert center["serie_mensual"] == [{"mes": "2026-10", "valor": 210.0}, {"mes": "2026-11", "valor": 55.0}]
+    assert center["top_facturas"] == [
+        {"numero_factura": "F1", "valor": 65.0},
+        {"numero_factura": "F6", "valor": 60.0},
+        {"numero_factura": "F5", "valor": 50.0},
+        {"numero_factura": "F4", "valor": 40.0},
+        {"numero_factura": "F3", "valor": 30.0},
+    ]
+
+
+def test_invalid_page_does_not_query_sql():
+    service = Mock()
+    client = TestClient(create_app(report_service=service))
+    assert client.get("/api/v1/glosas/report?page_size=201").status_code == 422
+    service.fetch_report.assert_not_called()
+
+
+def test_sql_motivo_de_overrides_legacy_numeric_code_and_center_codes_are_distinct():
+    records = [
+        {**_sample_records()[0], "codigo_glosa": "101", "MotivoGeneralCodigo": "DE",
+         "TipoObjecion": "Devolucion"},
+        {**_sample_records()[1], "centro_costo": "URGENCIAS"},
+    ]
+    service = ExternalGlosasReportService()
+    report = service.build_report_from_records(
+        records, "PERSONALIZADO", "2026-10-01", "2026-11-30",
+        breakdowns={"por_centro_costo": [
+            {"codigo_centro_costo": row["codigo_centro_costo"], "nombre_centro_costo": "URGENCIAS",
+             "total_valor_glosado": row["valor_glosado"]}
+            for row in records
+        ]},
+    )
+    client = TestClient(create_app(report_service=Mock(fetch_report=Mock(return_value=report))))
+    data = client.get("/api/v1/glosas/report", params={"motivo_general": "DE"}).json()
+    assert data["registros_page"]["total_filtered"] == 1
+    assert data["registros_page"]["items"][0]["codigo_glosa"] == "101"
+    centers = {row["codigo_centro_costo"]: row for row in data["resumen_por_centro_costo"]}
+    assert centers["CC01"]["top_facturas"] == [{"numero_factura": "FAC-5001", "valor": 120000.0}]
+    assert centers["CC02"]["serie_mensual"] == [{"mes": "2026-11", "valor": 300000.0}]

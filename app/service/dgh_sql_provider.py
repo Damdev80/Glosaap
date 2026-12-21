@@ -192,6 +192,7 @@ SELECT
     {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
     {_SQL_PLAN_EXPR}        AS PlanBeneficios,
     con.CCOCODIGO           AS CodigoMotivoGlosa,
+    {_SQL_MOTIVO_CODE_EXPR} AS MotivoGeneralCodigo,
     con.CCONOMBRE           AS MotivoGlosa,
     det.CRDOBSERV           AS ObservacionDetalle,
     rec.CROOBSERV           AS ObservacionGeneral,
@@ -219,7 +220,7 @@ INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ
 {_SQL_ENTIDAD_FULL_JOINS}{_SQL_SERVICIO_JOINS}LEFT JOIN  CTNCENCOS cc WITH (NOLOCK)    ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)
 WHERE doc.CDTIPDOC = 1
   AND rec.CROESTADO = 1
-  AND con.CCOTIPCON = 0
+  AND con.CCOTIPCON IN (0, 1)
   AND rec.CROFECOBJ >= ?
   AND rec.CROFECOBJ < ?
 """
@@ -499,7 +500,7 @@ class DghSqlGlosasProvider:
     def _normalize_entidad_filter(entidad_filter: str | None) -> str:
         """Retorna el texto de filtro de entidad o cadena vacía si aplica a todas."""
         entidad_clean = str(entidad_filter or "").strip()
-        if entidad_clean.upper() in ("", "TODAS", "ALL", "NONE"):
+        if entidad_clean.upper() in ("", "TODAS", "TODOS", "ALL", "NONE"):
             return ""
         return entidad_clean
 
@@ -531,7 +532,6 @@ class DghSqlGlosasProvider:
     ) -> str:
         """Construye la consulta SQL de glosas por servicio con código, categoría y CUM/IUM."""
         entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
-        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             f"    {_SQL_CODIGO_SERVICIO_EXPR}                        AS CodigoServicio,\n"
@@ -547,10 +547,10 @@ class DghSqlGlosasProvider:
             "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
             f"{_SQL_SERVICIO_JOINS}"
-            f"{entidad_join}"
+            f"{_SQL_ENTIDAD_FULL_JOINS}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
-            "  AND con.CCOTIPCON = 0\n"
+            "  AND con.CCOTIPCON IN (0, 1)\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -571,7 +571,6 @@ class DghSqlGlosasProvider:
     ) -> str:
         """Construye la consulta SQL de glosas agrupadas por usuario facturador (SLNFACTUR)."""
         entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
-        entidad_join = _SQL_ENTIDAD_TRAIL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             "    ISNULL(usu.USUNOMBRE, 'SIN USUARIO') AS UsuarioFacturador,\n"
@@ -583,13 +582,12 @@ class DghSqlGlosasProvider:
             "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
             "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
-            "INNER JOIN CRNCXC cxc WITH (NOLOCK)      ON cxc.OID = rec.CRNCXC\n"
-            "INNER JOIN SLNFACTUR fac WITH (NOLOCK)   ON fac.OID = cxc.SLNFACTUR\n"
+            f"{_SQL_ENTIDAD_FULL_JOINS}"
+            "LEFT JOIN  SLNFACTUR fac WITH (NOLOCK)   ON fac.OID = cxc.SLNFACTUR\n"
             "LEFT JOIN  GENUSUARIO usu WITH (NOLOCK)  ON usu.OID = fac.GENUSUARIO1\n"
-            f"{entidad_join}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
-            "  AND con.CCOTIPCON = 0\n"
+            "  AND con.CCOTIPCON IN (0, 1)\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -605,7 +603,6 @@ class DghSqlGlosasProvider:
     ) -> str:
         """Construye la consulta SQL de conceptos de objeción con clase (CRNCONOBJ)."""
         entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
-        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             "    con.CCOCODIGO AS CodigoConcepto,\n"
@@ -622,10 +619,10 @@ class DghSqlGlosasProvider:
             "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
             "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
-            f"{entidad_join}"
+            f"{_SQL_ENTIDAD_FULL_JOINS}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
-            "  AND con.CCOTIPCON = 0\n"
+            "  AND con.CCOTIPCON IN (0, 1)\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -641,7 +638,6 @@ class DghSqlGlosasProvider:
     ) -> str:
         """Construye la consulta SQL de glosas agrupadas por centro de costos (CTNCENCOS)."""
         entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
-        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             "    ISNULL(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C')                AS CodigoCentroCosto,\n"
@@ -655,10 +651,10 @@ class DghSqlGlosasProvider:
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
             "LEFT JOIN  SLNSERPRO ser WITH (NOLOCK)   ON ser.OID = det.SLNSERPRO\n"
             "LEFT JOIN  CTNCENCOS cc WITH (NOLOCK)    ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)\n"
-            f"{entidad_join}"
+            f"{_SQL_ENTIDAD_FULL_JOINS}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
-            "  AND con.CCOTIPCON = 0\n"
+            "  AND con.CCOTIPCON IN (0, 1)\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -676,7 +672,6 @@ class DghSqlGlosasProvider:
     ) -> str:
         """Construye la consulta SQL de motivos generales (AU, TA, SO, CO, CL, FA)."""
         entidad_where, _ = cls._build_entity_filter_sql(entidad_clean, group_by_entity)
-        entidad_join = _SQL_ENTIDAD_FULL_JOINS if entidad_clean else ""
         return (
             "SELECT\n"
             f"    {_SQL_MOTIVO_CODE_EXPR} AS CodigoMotivo,\n"
@@ -687,10 +682,10 @@ class DghSqlGlosasProvider:
             "INNER JOIN CRNDOCUME doc WITH (NOLOCK)   ON doc.OID = rec.OID\n"
             "INNER JOIN CRNRECOBJD det WITH (NOLOCK)  ON det.CRNRECOBJC = rec.OID\n"
             "INNER JOIN CRNCONOBJ con WITH (NOLOCK)   ON con.OID = det.CRNCONOBJ\n"
-            f"{entidad_join}"
+            f"{_SQL_ENTIDAD_FULL_JOINS}"
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
-            "  AND con.CCOTIPCON = 0\n"
+            "  AND con.CCOTIPCON IN (0, 1)\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -762,6 +757,7 @@ class DghSqlGlosasProvider:
                         "Entidad": _clean_text(row[col_idx["Entidad"]]) or "SIN ENTIDAD",
                         "PlanBeneficios": _clean_text(row[col_idx["PlanBeneficios"]]) if "PlanBeneficios" in col_idx else "",
                         "CodigoMotivoGlosa": _clean_text(row[col_idx["CodigoMotivoGlosa"]]),
+                        "MotivoGeneralCodigo": _clean_text(row[col_idx["MotivoGeneralCodigo"]]) if "MotivoGeneralCodigo" in col_idx else "",
                         "ConceptoGlosa": concepto,
                         "ObservacionGeneral": obs_gen,
                         "ValorFacturado": row[col_idx["ValorFacturado"]],
@@ -995,9 +991,7 @@ class DghSqlGlosasProvider:
         """Consulta Inventario Pendiente (Punto 2), Aceptadas (Punto 7) y Levantadas/Conciliadas (Punto 8)."""
         d_desde = _parse_date_arg(fecha_desde)
         d_hasta = _parse_date_arg(fecha_hasta)
-        entidad_clean = _clean_text(entidad_filter)
-        if entidad_clean.upper() in ("", "TODAS", "TODOS", "ALL"):
-            entidad_clean = ""
+        entidad_clean = self._normalize_entidad_filter(entidad_filter)
 
         ent_clause, ent_params = self._build_entity_filter_sql(entidad_clean, group_by_entity)
         range_params: list[Any] = [
@@ -1083,29 +1077,19 @@ class DghSqlGlosasProvider:
             ]
 
             # Cartera CXC en estado objetada/devuelta/ratificada (CXCESTCAR IN (3, 10, 11, 13))
-            cxc_ent_clause = ""
-            cxc_ent_params: list[Any] = []
-            if entidad_clean:
-                if entidad_clean.upper().startswith("NIT:"):
-                    cxc_ent_clause = " AND LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))) = ?"
-                    cxc_ent_params = [entidad_clean[4:].strip()]
-                else:
-                    cxc_ent_clause = " AND UPPER(LTRIM(RTRIM(ISNULL(ter.TERNOMCOM, '')))) = UPPER(?)"
-                    cxc_ent_params = [entidad_clean]
-
             sql_cxc_est = f"""
             SELECT
                 cxc.CXCESTCAR,
                 COUNT(DISTINCT cxc.OID) AS Facturas,
                 SUM(ISNULL(cxc.CRNSALDO, 0)) AS SaldoPendiente
             FROM CRNCXC cxc WITH (NOLOCK)
-            LEFT JOIN GENTERCER ter WITH (NOLOCK) ON ter.OID = cxc.GENTERCER
+            {_SQL_ENTIDAD_TRAIL_JOINS}
             WHERE cxc.CXCESTCAR IN (3, 10, 11, 13)
-              {cxc_ent_clause}
+              {ent_clause}
             GROUP BY cxc.CXCESTCAR
             ORDER BY SaldoPendiente DESC
             """
-            cur.execute(sql_cxc_est, cxc_ent_params)
+            cur.execute(sql_cxc_est, ent_params)
             est_names = {
                 3: "Objetada",
                 10: "Factura Devuelta",
@@ -1212,27 +1196,43 @@ class DghSqlGlosasProvider:
             tot_lev = sum(x["valor_levantado"] for x in por_entidad)
 
             # 3. Conciliaciones (CRNCONCILC CDTIPDOC = 6)
+            conc_from_where = f"""
+            FROM CRNCONCILC conc WITH (NOLOCK)
+            INNER JOIN CRNDOCUME cdoc WITH (NOLOCK) ON cdoc.OID = conc.OID AND cdoc.CDTIPDOC = 6
+            INNER JOIN CRNCXC cxc WITH (NOLOCK) ON cxc.OID = conc.CRNCXC
+            {_SQL_ENTIDAD_TRAIL_JOINS}
+            WHERE cdoc.CDFECCRE >= ?
+              AND cdoc.CDFECCRE < ?
+              {ent_clause}
+            """
+            sql_conc_tot = f"""
+            SELECT
+                COUNT(*) AS TotalConciliaciones,
+                SUM(ISNULL(conc.CCOVALSOP, 0)) AS ValorSoportado,
+                SUM(ISNULL(conc.CCOVALACE, 0)) AS ValorAceptado,
+                SUM(ISNULL(conc.CCOVALCON, 0)) AS ValorConciliado,
+                SUM(ISNULL(conc.CCOVALPEN, 0)) AS ValorPendiente
+            {conc_from_where}
+            """
+            cur.execute(sql_conc_tot, range_params + ent_params)
+            conc_tot = cur.fetchone()
+            c_sop, c_ace, c_con, c_pen = (float(conc_tot[i] or 0) for i in range(1, 5))
+
             sql_conc = f"""
             SELECT TOP 100
                 cdoc.CDCONSEC            AS NumeroConciliacion,
                 cdoc.CDFECCRE            AS FechaConciliacion,
                 cxc.CXCDOCUME            AS NumeroFactura,
-                LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))) AS NitEntidad,
-                LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(ter.TERNOMCOM)), ''), 'SIN ENTIDAD'))) AS Entidad,
+                {_SQL_NIT_EXPR} AS NitEntidad,
+                {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
                 ISNULL(conc.CCOVALSOP, 0) AS ValorSoportado,
                 ISNULL(conc.CCOVALACE, 0) AS ValorAceptado,
                 ISNULL(conc.CCOVALCON, 0) AS ValorConciliado,
                 ISNULL(conc.CCOVALPEN, 0) AS ValorPendiente
-            FROM CRNCONCILC conc WITH (NOLOCK)
-            INNER JOIN CRNDOCUME cdoc WITH (NOLOCK) ON cdoc.OID = conc.OID AND cdoc.CDTIPDOC = 6
-            INNER JOIN CRNCXC cxc WITH (NOLOCK) ON cxc.OID = conc.CRNCXC
-            LEFT JOIN GENTERCER ter WITH (NOLOCK) ON ter.OID = cxc.GENTERCER
-            WHERE cdoc.CDFECCRE >= ?
-              AND cdoc.CDFECCRE < ?
-              {cxc_ent_clause}
+            {conc_from_where}
             ORDER BY cdoc.CDFECCRE DESC, conc.CCOVALCON DESC
             """
-            cur.execute(sql_conc, range_params + cxc_ent_params)
+            cur.execute(sql_conc, range_params + ent_params)
             conc_rows = [
                 {
                     "numero_conciliacion": _clean_text(r[0]),
@@ -1247,11 +1247,6 @@ class DghSqlGlosasProvider:
                 }
                 for r in cur.fetchall()
             ]
-            c_sop = sum(x["valor_soportado"] for x in conc_rows)
-            c_ace = sum(x["valor_aceptado"] for x in conc_rows)
-            c_con = sum(x["valor_conciliado"] for x in conc_rows)
-            c_pen = sum(x["valor_pendiente"] for x in conc_rows)
-
             return {
                 "fecha_desde": d_desde.isoformat(),
                 "fecha_hasta": d_hasta.isoformat(),
@@ -1280,7 +1275,7 @@ class DghSqlGlosasProvider:
                 },
                 "conciliaciones": {
                     "resumen": {
-                        "total_conciliaciones": len(conc_rows),
+                        "total_conciliaciones": int(conc_tot[0]),
                         "valor_soportado": c_sop,
                         "valor_aceptado": c_ace,
                         "valor_conciliado": c_con,
@@ -1303,23 +1298,11 @@ class DghSqlGlosasProvider:
         """Consulta Recaudo Efectivo (Punto 9) y Reincidencia por Causal/CC (Punto 10)."""
         d_desde = _parse_date_arg(fecha_desde)
         d_hasta = _parse_date_arg(fecha_hasta)
-        entidad_clean = _clean_text(entidad_filter)
-        if entidad_clean.upper() in ("", "TODAS", "TODOS", "ALL"):
-            entidad_clean = ""
+        entidad_clean = self._normalize_entidad_filter(entidad_filter)
 
         ent_clause, ent_params = self._build_entity_filter_sql(entidad_clean, group_by_entity)
         t_start = self._to_sql_timestamp(d_desde)
         t_end = self._to_sql_timestamp(d_hasta + timedelta(days=1))
-
-        cxc_ent_clause = ""
-        cxc_ent_params: list[Any] = []
-        if entidad_clean:
-            if entidad_clean.upper().startswith("NIT:"):
-                cxc_ent_clause = " AND LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))) = ?"
-                cxc_ent_params = [entidad_clean[4:].strip()]
-            else:
-                cxc_ent_clause = " AND UPPER(LTRIM(RTRIM(ISNULL(ter.TERNOMCOM, '')))) = UPPER(?)"
-                cxc_ent_params = [entidad_clean]
 
         if pyodbc is None:
             raise RuntimeError("pyodbc no esta disponible en este entorno.")
@@ -1330,8 +1313,8 @@ class DghSqlGlosasProvider:
             # 1. Recaudo efectivo sobre facturas con glosas/devoluciones del periodo
             sql_rec_ent = f"""
             SELECT
-                LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))) AS NitEntidad,
-                LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(ter.TERNOMCOM)), ''), 'SIN ENTIDAD'))) AS Entidad,
+                {_SQL_NIT_EXPR} AS NitEntidad,
+                {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
                 COUNT(DISTINCT cxc.OID)                AS Facturas,
                 SUM(ISNULL(cxc.CRNVALOR, 0))           AS ValorFacturado,
                 SUM(ISNULL(obj.ValorGlosado, 0))       AS ValorGlosado,
@@ -1347,13 +1330,14 @@ class DghSqlGlosasProvider:
                 FROM CRNRECOBJC rec WITH (NOLOCK)
                 INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
                 INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
+                INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
                 WHERE rec.CROESTADO = 1
                   AND rec.CROFECOBJ >= ?
                   AND rec.CROFECOBJ < ?
                 GROUP BY rec.CRNCXC
             ) obj
             INNER JOIN CRNCXC cxc WITH (NOLOCK) ON cxc.OID = obj.CRNCXC
-            LEFT JOIN GENTERCER ter WITH (NOLOCK) ON ter.OID = cxc.GENTERCER
+            {_SQL_ENTIDAD_TRAIL_JOINS}
             LEFT JOIN (
                 SELECT
                     CRNCXC,
@@ -1381,13 +1365,13 @@ class DghSqlGlosasProvider:
                 GROUP BY CRNCXC
             ) tra ON tra.CRNCXC = cxc.OID
             WHERE 1=1
-              {cxc_ent_clause}
+              {ent_clause}
             GROUP BY
-                LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))),
-                LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(ter.TERNOMCOM)), ''), 'SIN ENTIDAD')))
+                {_SQL_NIT_EXPR},
+                {_SQL_ENTIDAD_NOMBRE_EXPR}
             ORDER BY ValorGlosado DESC
             """
-            cur.execute(sql_rec_ent, [t_start, t_end, t_start, t_end] + cxc_ent_params)
+            cur.execute(sql_rec_ent, [t_start, t_end, t_start, t_end] + ent_params)
             por_entidad = []
             for r in cur.fetchall():
                 v_fac = float(r[3] or 0)
@@ -1415,8 +1399,8 @@ class DghSqlGlosasProvider:
             sql_rec_fac = f"""
             SELECT TOP 60
                 cxc.CXCDOCUME                          AS NumeroFactura,
-                LTRIM(RTRIM(ISNULL(ter.TERNUMDOC, ''))) AS NitEntidad,
-                LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(ter.TERNOMCOM)), ''), 'SIN ENTIDAD'))) AS Entidad,
+                {_SQL_NIT_EXPR} AS NitEntidad,
+                {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
                 ISNULL(cxc.CRNVALOR, 0)                AS ValorInicial,
                 ISNULL(cxc.CRNSALDO, 0)                AS SaldoActual,
                 ISNULL(cuo.Abonos, 0)                  AS AbonosTotales,
@@ -1428,11 +1412,13 @@ class DghSqlGlosasProvider:
                 SELECT DISTINCT rec.CRNCXC
                 FROM CRNRECOBJC rec WITH (NOLOCK)
                 INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
+                INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
+                INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
                 WHERE rec.CROESTADO = 1
                   AND rec.CROFECOBJ >= ?
                   AND rec.CROFECOBJ < ?
             ) obj ON obj.CRNCXC = cxc.OID
-            LEFT JOIN GENTERCER ter WITH (NOLOCK) ON ter.OID = cxc.GENTERCER
+            {_SQL_ENTIDAD_TRAIL_JOINS}
             LEFT JOIN (
                 SELECT
                     CRNCXC,
@@ -1460,10 +1446,10 @@ class DghSqlGlosasProvider:
                 GROUP BY CRNCXC
             ) tra ON tra.CRNCXC = cxc.OID
             WHERE 1=1
-              {cxc_ent_clause}
+              {ent_clause}
             ORDER BY RecaudoCajaPeriodo DESC, AbonosTotales DESC
             """
-            cur.execute(sql_rec_fac, [t_start, t_end, t_start, t_end] + cxc_ent_params)
+            cur.execute(sql_rec_fac, [t_start, t_end, t_start, t_end] + ent_params)
             facturas_recaudo = [
                 {
                     "numero_factura": _clean_text(r[0]),
@@ -1567,9 +1553,7 @@ class DghSqlGlosasProvider:
         """Consulta exclusiva de Devoluciones (CCOTIPCON = 1 o CROESTCXC = 0)."""
         d_desde = _parse_date_arg(fecha_desde)
         d_hasta = _parse_date_arg(fecha_hasta)
-        entidad_clean = _clean_text(entidad_filter)
-        if entidad_clean.upper() in ("", "TODAS", "TODOS", "ALL"):
-            entidad_clean = ""
+        entidad_clean = self._normalize_entidad_filter(entidad_filter)
 
         ent_clause, ent_params = self._build_entity_filter_sql(entidad_clean, group_by_entity)
         t_start = self._to_sql_timestamp(d_desde)
@@ -1608,6 +1592,7 @@ class DghSqlGlosasProvider:
             {_SQL_ENTIDAD_FULL_JOINS}
             WHERE doc.CDTIPDOC = 1
               AND rec.CROESTADO = 1
+              AND con.CCOTIPCON IN (0, 1)
               AND (con.CCOTIPCON = 1 OR rec.CROESTCXC = 0)
               AND rec.CROFECOBJ >= ?
               AND rec.CROFECOBJ < ?

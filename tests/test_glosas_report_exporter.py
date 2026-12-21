@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import openpyxl
+import pytest
 from pypdf import PdfReader
 
 from app.service.dgh_sql_provider import DGH_GLOSAS_COLUMN_MAPPING, DghSqlGlosasProvider
@@ -17,6 +18,7 @@ from app.service.glosas_report_exporter import (
     ExternalTableSchema,
     GlosasReportExporter,
     PeriodRangeCalculator,
+    SqlUnavailableError,
     _to_float,
     classify_motivo_general,
 )
@@ -156,7 +158,7 @@ class TestExternalGlosasReportService:
         assert report.resumen_por_entidad[0]["entidad"] == "SANITAS"
         assert report.resumen_por_entidad[0]["valor_facturado"] == 1000000.0
 
-    def test_decimal_conversion_and_sql_fallback(self):
+    def test_decimal_conversion_and_sql_fallback(self, monkeypatch):
         assert _to_float(Decimal("19233090.0000")) == 19233090.0
         assert _to_float(Decimal("NaN")) == 0.0
 
@@ -164,6 +166,14 @@ class TestExternalGlosasReportService:
             raise RuntimeError("Sin red hacia SQL")
 
         service = ExternalGlosasReportService(custom_query_fn=_failing_provider)
+        monkeypatch.delenv("GLOSA_ALLOW_PREVIEW", raising=False)
+        with pytest.raises(SqlUnavailableError) as error:
+            service.fetch_report()
+        assert isinstance(error.value.__cause__, RuntimeError)
+        with pytest.raises(SqlUnavailableError):
+            ExternalGlosasReportService().fetch_report()
+
+        monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
         report = service.fetch_report(
             periodicity="MENSUAL",
             fecha_desde="2026-11-01",
@@ -173,7 +183,15 @@ class TestExternalGlosasReportService:
         assert "SQL no disponible" in report.source_note
         assert report.total_glosas > 0
 
-    def test_dgh_schema_fallback_does_not_raise_keyerror_usuario_auditor(self):
+    def test_breakdown_error_is_not_a_successful_report(self, monkeypatch):
+        monkeypatch.delenv("GLOSA_ALLOW_PREVIEW", raising=False)
+        provider = MagicMock(return_value=[{"valor_glosado": 100}])
+        provider.fetch_breakdowns.side_effect = RuntimeError("SQL")
+        with pytest.raises(SqlUnavailableError):
+            ExternalGlosasReportService(custom_query_fn=provider).fetch_report()
+
+    def test_dgh_schema_fallback_does_not_raise_keyerror_usuario_auditor(self, monkeypatch):
+        monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
         schema = ExternalTableSchema(
             database_name="DGEMPRES91",
             table_name="CRNRECOBJC",
@@ -192,7 +210,7 @@ class TestExternalGlosasReportService:
         )
         assert report.is_preview_data is True
         assert report.total_glosas > 0
-        assert "HYC00 simulated SQL failure" in report.source_note
+        assert "HYC00 simulated SQL failure" not in report.source_note
 
     def test_dgh_sql_provider_query_and_mapping(self):
         fake_cursor = MagicMock()
@@ -443,6 +461,7 @@ class TestExternalGlosasReportService:
         assert rep_plan_filtered.registros[0]["plan_beneficios"] == "MUTUAL SER SUBSIDIADO"
 
     def test_top_motivos_general_classification(self):
+        assert classify_motivo_general("de4401") == ("DE", "DEVOLUCIONES")
         assert classify_motivo_general("AU0101") == ("AU", "AUTORIZACIONES")
         assert classify_motivo_general("TA0201") == ("TA", "TARIFAS")
         assert classify_motivo_general("SO4801") == ("SO", "SOPORTES")
@@ -633,7 +652,18 @@ class TestGlosasReportExporter:
 class TestDashboardReportTabIntegration:
     """Verifica que el módulo exista como Tab independiente dentro del Dashboard."""
 
-    def test_dashboard_has_report_tab_and_switches_cleanly(self, tmp_path: Path):
+    def test_initial_sql_failure_notifies_and_allows_retry(self, monkeypatch):
+        monkeypatch.delenv("GLOSA_ALLOW_PREVIEW", raising=False)
+        tab = GlosasReportTabView(page=MagicMock(), report_service=ExternalGlosasReportService())
+        with patch.object(tab, "_notify") as notify:
+            tab.ensure_loaded(sync=True)
+        assert tab._current_report is None
+        assert not tab._loaded_once
+        assert notify.call_args.kwargs["is_error"]
+        assert "SQL no disponible" in notify.call_args.args[0]
+
+    def test_dashboard_has_report_tab_and_switches_cleanly(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
         mock_page = MagicMock()
         mock_page.client_storage = MagicMock()
         mock_page.client_storage.get.return_value = None
@@ -661,7 +691,8 @@ class TestDashboardReportTabIntegration:
         assert dashboard._filters_bar.visible is True
         assert dashboard._kpi_row.visible is True
 
-    def test_report_tab_standalone_export_with_custom_exporter(self, tmp_path: Path):
+    def test_report_tab_standalone_export_with_custom_exporter(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
         mock_page = MagicMock()
         mock_page.overlay = []
         exporter = GlosasReportExporter(output_dir=str(tmp_path))
@@ -682,7 +713,8 @@ class TestDashboardReportTabIntegration:
         assert Path(xlsx_path).exists()
         assert Path(pdf_path).exists()
 
-    def test_search_filter_and_pagination(self, tmp_path: Path):
+    def test_search_filter_and_pagination(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
         mock_page = MagicMock()
         mock_page.overlay = []
         exporter = GlosasReportExporter(output_dir=str(tmp_path))
