@@ -6,6 +6,7 @@ from datetime import date
 from unittest.mock import Mock
 
 import openpyxl
+import pytest
 import requests
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -106,7 +107,7 @@ class _FakeMercurioClient:
             return {"ok": False, "status_code": 0, "error": "Connection refused"}
         return {"ok": True, "status_code": 200, "data": {"status": "ok"}, "error": None}
 
-    def get_eps(self):
+    def get_eps(self, **_kwargs):
         return [{"codigo": "MUTUALSER", "nombre": "Mutualser EPS"}]
 
     def get_lotes(self, limit=200, desde=None, codigo_eps=None, **_kwargs):
@@ -267,6 +268,47 @@ def test_analytics_lotes_failure_is_not_cached_as_empty_success():
     assert recovered.json()["kpis"]["total_lotes"] == 0
     assert recovered.headers["X-Cache"] == "MISS"
     assert client.get(url).headers["X-Cache"] == "HIT"
+
+
+@pytest.mark.parametrize("failing", ["/eps", "/metricas/resumen"])
+def test_analytics_eps_or_metricas_failure_is_503_and_not_cached(failing):
+    mercurio = GlosappApiClient(base_url="https://example.invalid", api_key="test")
+    mercurio.check_health = Mock(return_value={"ok": True})
+    lotes_ok = Mock(status_code=200)
+    lotes_ok.json.return_value = {"items": [], "total": 0}
+    list_ok = Mock(status_code=200)
+    list_ok.json.return_value = []
+
+    def fake_get(url, **_kwargs):
+        if url.endswith(failing):
+            return Mock(status_code=502, text="bad gateway")
+        return lotes_ok if url.endswith("/lotes") else list_ok
+
+    mercurio._session.get = Mock(side_effect=fake_get)
+    client = TestClient(create_app(mercurio_client=mercurio, cache=TTLCache(ttl=60)))
+    url = "/api/v1/analytics/overview"
+    for _ in range(2):
+        response = client.get(url)
+        assert response.status_code == 503
+        assert response.headers["X-Cache"] == "MISS"
+
+
+def test_analytics_cache_key_changes_with_mercurio_source():
+    mercurio = _FakeMercurioClient(online=True)
+    mercurio.source_version = object()
+    client = TestClient(create_app(mercurio_client=mercurio, cache=TTLCache(ttl=60)))
+    url = "/api/v1/analytics/overview"
+    assert client.get(url).headers["X-Cache"] == "MISS"
+    assert client.get(url).headers["X-Cache"] == "HIT"
+    mercurio.source_version = object()  # p. ej. update_credentials con otra URL
+    assert client.get(url).headers["X-Cache"] == "MISS"
+
+
+def test_mercurio_client_update_credentials_changes_source_version():
+    mercurio = GlosappApiClient(base_url="https://a.invalid", api_key="k")
+    before = mercurio.source_version
+    mercurio.update_credentials(base_url="https://b.invalid")
+    assert mercurio.source_version is not before
 
 
 def test_fase1_colombian_business_days_and_causal_category():

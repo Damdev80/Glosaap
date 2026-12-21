@@ -57,6 +57,13 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
       .map((code) => ({ code, label: MOTIVO_LABELS[code] || code }));
   }, [items]);
 
+  // A motivo that no longer exists in this page would silently hide every row
+  useEffect(() => {
+    if (detalleMotivo !== "TODOS" && !detalleMotivoOptions.some((m) => m.code === detalleMotivo)) {
+      setDetalleMotivo("TODOS");
+    }
+  }, [detalleMotivo, detalleMotivoOptions]);
+
   const detalleFiltered = useMemo(() => {
     return items.filter((r) => {
       if (detalleSemaforo !== "TODOS" && (r.semaforo_termino || "AL_DIA") !== detalleSemaforo) {

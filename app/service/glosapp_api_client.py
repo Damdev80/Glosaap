@@ -21,6 +21,10 @@ from app.config.settings import (
 )
 
 
+class MercurioRequestError(RuntimeError):
+    """Fallo de una consulta a Mercurio (red o HTTP distinto de 200)."""
+
+
 class GlosappApiClient:
     """Cliente para la API REST de Glosapp."""
 
@@ -42,6 +46,8 @@ class GlosappApiClient:
         self.timeout = timeout
         self._session = requests.Session()
         self.current_session_id: int | None = None
+        # Token opaco que cambia con el origen; sirve para claves de caché sin exponer credenciales.
+        self.source_version: object = object()
 
     def update_credentials(self, base_url: str | None = None, api_key: str | None = None) -> None:
         """Actualiza la URL base o la API Key en caliente."""
@@ -49,6 +55,7 @@ class GlosappApiClient:
             self.base_url = base_url.strip().rstrip("/")
         if api_key is not None:
             self.api_key = api_key.strip()
+        self.source_version = object()
 
     def _headers(self, custom_key: str | None = None) -> dict[str, str]:
         """Construye los encabezados HTTP estándar."""
@@ -106,8 +113,11 @@ class GlosappApiClient:
 
     # ==================== CONSULTAS (GET) ====================
 
-    def get_eps(self, activo: bool | None = True) -> list[dict[str, Any]]:
-        """Obtiene la lista de EPS registradas."""
+    def get_eps(self, activo: bool | None = True, raise_on_error: bool = False) -> list[dict[str, Any]]:
+        """Obtiene la lista de EPS registradas.
+
+        Con raise_on_error=True un fallo lanza MercurioRequestError en vez de devolver [].
+        """
         url = f"{self.base_url}/eps"
         params = {}
         if activo is not None:
@@ -117,9 +127,13 @@ class GlosappApiClient:
             if resp.status_code == 200:
                 return resp.json()
             logger.warning("GET /eps falló con código %s: %s", resp.status_code, resp.text)
+            if raise_on_error:
+                raise MercurioRequestError(f"GET /eps devolvió {resp.status_code}")
             return []
         except requests.exceptions.RequestException as ex:
             logger.debug("Error de red al consultar GET /eps: %s", ex)
+            if raise_on_error:
+                raise MercurioRequestError("Error de red en GET /eps") from ex
             return []
 
     def get_lotes(
@@ -204,9 +218,16 @@ class GlosappApiClient:
             return {"total": 0, "limit": limit, "offset": offset, "items": []}
 
     def get_metricas_resumen(
-        self, modulo: str | None = None, desde: str | None = None, hasta: str | None = None
+        self,
+        modulo: str | None = None,
+        desde: str | None = None,
+        hasta: str | None = None,
+        raise_on_error: bool = False,
     ) -> list[dict[str, Any]]:
-        """Obtiene el resumen de rendimiento técnico por módulo y fase."""
+        """Obtiene el resumen de rendimiento técnico por módulo y fase.
+
+        Con raise_on_error=True un fallo lanza MercurioRequestError en vez de devolver [].
+        """
         url = f"{self.base_url}/metricas/resumen"
         params: dict[str, Any] = {}
         if modulo:
@@ -220,9 +241,13 @@ class GlosappApiClient:
             resp = self._session.get(url, headers=self._headers(), params=params, timeout=self.timeout)
             if resp.status_code == 200:
                 return resp.json()
+            if raise_on_error:
+                raise MercurioRequestError(f"GET /metricas/resumen devolvió {resp.status_code}")
             return []
         except requests.exceptions.RequestException as ex:
             logger.debug("Error de red al consultar GET /metricas/resumen: %s", ex)
+            if raise_on_error:
+                raise MercurioRequestError("Error de red en GET /metricas/resumen") from ex
             return []
 
     # ==================== INGESTA / ESCRITURA (POST) ====================

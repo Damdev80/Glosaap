@@ -1018,7 +1018,7 @@ def create_app(
 
         return cached(
             response,
-            ("analytics", eps_clean, desde_str),
+            ("analytics", eps_clean, desde_str, getattr(mercurio, "source_version", None)),
             lambda: load_analytics(eps_clean, desde_str),
             refresh,
         )
@@ -1026,12 +1026,13 @@ def create_app(
     def load_analytics(eps_clean: str | None, desde_str: str | None) -> dict[str, Any]:
         if not mercurio.check_health().get("ok"):
             raise SqlUnavailableError("Mercurio no disponible.")
-        eps_list = mercurio.get_eps() or []
+        # raise_on_error: un fallo de Mercurio debe ser 503 sin cachear, no ceros con 200.
+        eps_list = mercurio.get_eps(raise_on_error=True) or []
         lotes_resp = mercurio.get_lotes(limit=200, desde=desde_str, codigo_eps=eps_clean) or {}
         if lotes_resp.get("error") or not isinstance(lotes_resp.get("items"), list):
             raise SqlUnavailableError("No se pudieron consultar los lotes de Mercurio.")
         lotes = list(lotes_resp["items"])
-        metricas = list(mercurio.get_metricas_resumen(desde=desde_str) or [])
+        metricas = list(mercurio.get_metricas_resumen(desde=desde_str, raise_on_error=True) or [])
 
         total_lotes = len(lotes)
         total_facturas = sum(int(x.get("total_facturas") or 0) for x in lotes)
