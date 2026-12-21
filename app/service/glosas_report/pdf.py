@@ -251,13 +251,16 @@ def export_to_pdf(report: ExternalGlosasReportData, target_path: str) -> str:
 
     draw_page_banner()
 
+    def count_label(count: int, singular: str, plural: str) -> str:
+        return f"{count:,} {singular if count == 1 else plural}".replace(",", ".")
+
     # Tarjetas KPI (5 tarjetas horizontales)
     kpis = [
-        ("Cantidad Glosas", f"{report.total_glosas:,}".replace(",", "."), "Registros en corte"),
-        ("Facturas Unicas", f"{report.total_facturas:,}".replace(",", "."), "Cuentas afectadas"),
-        ("Valor Facturado", _format_money_cop(report.valor_total_facturado), "Base auditada"),
-        ("Valor Glosado", _format_money_cop(report.valor_total_glosado), f"{report.porcentaje_glosado:.1f}% del facturado"),
-        ("Promedio Glosa", _format_money_cop(report.promedio_por_glosa), "Valor medio"),
+        ("Total objetado", _format_money_cop(report.valor_total_objetado), "Glosas y devoluciones"),
+        ("Glosas", _format_money_cop(report.valor_total_glosado), f"{report.porcentaje_glosado:.1f}% del facturado"),
+        ("Devoluciones", _format_money_cop(report.valor_devoluciones), count_label(report.cantidad_devoluciones, "ítem", "ítems")),
+        ("Valor facturado", _format_money_cop(report.valor_total_facturado), count_label(report.total_facturas, "factura", "facturas") + " con glosa"),
+        ("Promedio por glosa", _format_money_cop(report.promedio_por_glosa), count_label(report.total_glosas, "ítem", "ítems") + " de glosa"),
     ]
     card_w = 136.0
     gap = 10.0

@@ -85,7 +85,7 @@ def _report_query(
 def _enrich_and_collect_filters(
     registros: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Enriquece los registros con motivo general y extrae las opciones de filtro."""
+    """Enriquece las glosas del informe y extrae las opciones de filtro del detalle."""
     enriched: list[dict[str, Any]] = []
     estados_set: set[str] = set()
     tipos_set: set[str] = set()
@@ -97,16 +97,6 @@ def _enrich_and_collect_filters(
         item = dict(rec)
         cod_mot, lbl_mot = classify_motivo_general(item.get("motivo_general_codigo") or item.get("codigo_glosa") or "")
         cat_causal = classify_categoria_causal(cod_mot)
-        tipo_obj = str(
-            item.get("tipo_objecion")
-            or item.get("TipoObjecion")
-            or ("Devolucion" if cod_mot == "DE" else "Glosa")
-        ).strip()
-        estado_cxc = str(
-            item.get("estado_cxc")
-            or item.get("EstadoObjecionCXC")
-            or ("Factura Devuelta" if tipo_obj == "Devolucion" else "Glosa Inicial")
-        ).strip()
         venc = calcular_vencimiento_glosa(
             item.get("fecha_glosa"),
             hoy=hoy,
@@ -117,8 +107,6 @@ def _enrich_and_collect_filters(
         item["motivo_general_codigo"] = cod_mot
         item["motivo_general_label"] = lbl_mot
         item["categoria_causal"] = cat_causal
-        item["tipo_objecion"] = tipo_obj
-        item["estado_cxc"] = estado_cxc
         item["fecha_vencimiento"] = venc["fecha_vencimiento"]
         item["dias_habiles_transcurridos"] = venc["dias_habiles_transcurridos"]
         item["dias_habiles_restantes"] = venc["dias_habiles_restantes"]
@@ -143,7 +131,7 @@ def _enrich_and_collect_filters(
             {"codigo": code, "label": motivos_map[code]}
             for code in sorted(motivos_map.keys())
         ],
-        "tipos_objecion": ["Glosa", "Devolucion"],
+        "tipos_objecion": ["Glosa"] if enriched else [],
         "semaforos_termino": ["VENCIDA", "PROXIMA_A_VENCER", "AL_DIA"],
     }
     return enriched, available_filters
@@ -554,24 +542,6 @@ def _serialize_report(
         semaforo_termino=semaforo_termino,
     )
 
-    valor_glosas = round(
-        sum(
-            float(r.get("valor_glosado") or 0.0)
-            for r in enriched
-            if r.get("tipo_objecion") != "Devolucion"
-        ),
-        2,
-    )
-    valor_devoluciones = round(
-        sum(
-            float(r.get("valor_glosado") or 0.0)
-            for r in enriched
-            if r.get("tipo_objecion") == "Devolucion"
-        ),
-        2,
-    )
-    cantidad_devoluciones = sum(1 for r in enriched if r.get("tipo_objecion") == "Devolucion")
-    cantidad_glosas_netas = len(enriched) - cantidad_devoluciones
     cantidad_vencidas = sum(1 for r in enriched if r.get("semaforo_termino") == "VENCIDA")
     cantidad_por_vencer = sum(
         1 for r in enriched if r.get("semaforo_termino") == "PROXIMA_A_VENCER"
@@ -620,10 +590,11 @@ def _serialize_report(
             "valor_total_glosado": report.valor_total_glosado,
             "porcentaje_glosado": report.porcentaje_glosado,
             "promedio_por_glosa": report.promedio_por_glosa,
-            "valor_glosas": valor_glosas,
-            "valor_devoluciones": valor_devoluciones,
-            "cantidad_glosas_netas": cantidad_glosas_netas,
-            "cantidad_devoluciones": cantidad_devoluciones,
+            "valor_glosas": report.valor_total_glosado,
+            "valor_devoluciones": report.valor_devoluciones,
+            "valor_total_objetado": report.valor_total_objetado,
+            "cantidad_glosas_netas": report.total_glosas,
+            "cantidad_devoluciones": report.cantidad_devoluciones,
             "cantidad_vencidas": cantidad_vencidas,
             "cantidad_por_vencer": cantidad_por_vencer,
             "valor_en_riesgo_vencimiento": valor_en_riesgo,

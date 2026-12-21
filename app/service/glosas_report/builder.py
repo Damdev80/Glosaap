@@ -107,6 +107,8 @@ class _ReportBuilder:
         filter_entidad = entidad_clean not in ("", "TODAS", "TODOS", "ALL", "NONE")
 
         normalized: list[dict[str, Any]] = []
+        cantidad_devoluciones = 0
+        valor_devoluciones = 0.0
         for idx, row in enumerate(records or [], start=1):
             raw_fecha = self.schema.resolve_value(row, "fecha_glosa", "")
             fecha_obj = _to_iso_date(raw_fecha)
@@ -135,8 +137,17 @@ class _ReportBuilder:
                     ):
                         continue
 
+            val_glosado = round(_to_float(self.schema.resolve_value(row, "valor_glosado", 0.0)), 2)
+            codigo_glosa_val = str(self.schema.resolve_value(row, "codigo_glosa", "")).strip()
+            motivo_gen_cod, _ = classify_motivo_general(row.get("MotivoGeneralCodigo") or codigo_glosa_val)
+            # El tipo de DGH prevalece. Solo los proveedores sin tipo usan el motivo como respaldo.
+            tipo_objecion = str(row.get("TipoObjecion") or row.get("tipo_objecion") or "").strip()
+            if tipo_objecion.casefold() == "devolucion" or (not tipo_objecion and motivo_gen_cod == "DE"):
+                cantidad_devoluciones += 1
+                valor_devoluciones += val_glosado
+                continue
+
             val_facturado = _to_float(self.schema.resolve_value(row, "valor_facturado", 0.0))
-            val_glosado = _to_float(self.schema.resolve_value(row, "valor_glosado", 0.0))
             estado_val = str(self.schema.resolve_value(row, "estado_glosa", "PENDIENTE")).strip().upper() or "PENDIENTE"
             srv_nombre = str(self.schema.resolve_value(row, "servicio_glosado", "")).strip()
             tipo_srv = classify_tipo_servicio_fallback(
@@ -159,9 +170,6 @@ class _ReportBuilder:
                     dias_fg = (fecha_obj - fecha_fac_obj).days if (fecha_obj and fecha_fac_obj) else None
             else:
                 dias_fg = (fecha_obj - fecha_fac_obj).days if (fecha_obj and fecha_fac_obj) else None
-            codigo_glosa_val = str(self.schema.resolve_value(row, "codigo_glosa", "")).strip()
-            motivo_gen_cod, _ = classify_motivo_general(row.get("MotivoGeneralCodigo") or codigo_glosa_val)
-
             normalized.append(
                 {
                     "id_glosa": str(self.schema.resolve_value(row, "id_glosa", idx)),
@@ -187,11 +195,11 @@ class _ReportBuilder:
                     "centro_costo": str(self.schema.resolve_value(row, "centro_costo", "")).strip(),
                     "observacion_general": str(self.schema.resolve_value(row, "observacion_general", "")).strip(),
                     "estado_glosa": estado_val,
-                    "tipo_objecion": str(row.get("TipoObjecion") or row.get("tipo_objecion") or ("Devolucion" if motivo_gen_cod == "DE" else "Glosa")).strip(),
-                    "estado_cxc": str(row.get("EstadoObjecionCXC") or row.get("estado_cxc") or ("Factura Devuelta" if motivo_gen_cod == "DE" else "Glosa Inicial")).strip(),
+                    "tipo_objecion": "Glosa",
+                    "estado_cxc": str(row.get("EstadoObjecionCXC") or row.get("estado_cxc") or "Glosa Inicial").strip(),
                     "usuario_auditor": str(self.schema.resolve_value(row, "usuario_auditor", "")).strip(),
                     "valor_facturado": round(val_facturado, 2),
-                    "valor_glosado": round(val_glosado, 2),
+                    "valor_glosado": val_glosado,
                 }
             )
 
@@ -337,6 +345,8 @@ class _ReportBuilder:
             total_facturas=total_facturas,
             valor_total_facturado=total_facturado,
             valor_total_glosado=total_glosado,
+            valor_devoluciones=round(valor_devoluciones, 2),
+            cantidad_devoluciones=cantidad_devoluciones,
             porcentaje_glosado=pct_glosado,
             promedio_por_glosa=promedio_glosa,
             resumen_por_entidad=resumen_por_entidad,

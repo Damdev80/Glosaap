@@ -368,7 +368,11 @@ class ExternalTableSchema:
 
 @dataclass
 class ExternalGlosasReportData:
-    """Contenedor completo de métricas, agrupaciones y detalle del informe de glosas."""
+    """El detalle y los resúmenes contienen solo glosas.
+
+    total_facturas cuenta números de factura distintos con al menos una glosa.
+    Las devoluciones se conservan únicamente como cantidad e importe del corte.
+    """
 
     periodicity: str
     period_label: str
@@ -395,6 +399,12 @@ class ExternalGlosasReportData:
     entity_grouping_mode: str = "entidad"
     is_preview_data: bool = False
     source_note: str = ""
+    valor_devoluciones: float = 0.0
+    cantidad_devoluciones: int = 0
+
+    @property
+    def valor_total_objetado(self) -> float:
+        return round(self.valor_total_glosado + self.valor_devoluciones, 2)
 
 
 class SqlUnavailableError(RuntimeError):
