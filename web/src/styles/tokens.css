@@ -16,6 +16,9 @@
   --text-muted: #6b7280;
   --text-inverse: #ffffff;
 
+  /* Familias servidas localmente con @fontsource (ver app/layout.tsx) */
+  --font-ibm-plex-sans: "IBM Plex Sans";
+  --font-ibm-plex-mono: "IBM Plex Mono";
   --font-sans: var(--font-ibm-plex-sans), "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-ibm-plex-mono), "Cascadia Mono", ui-monospace, monospace;
 
