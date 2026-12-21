@@ -133,7 +133,7 @@ class GlosappApiClient:
     ) -> dict[str, Any]:
         """
         Obtiene lista paginada de lotes de glosas.
-        Retorna dict con total, limit, offset e items.
+        Retorna total, limit, offset e items. En caso de fallo añade error=True.
         """
         url = f"{self.base_url}/lotes"
         params: dict[str, Any] = {"limit": limit, "offset": offset}
@@ -150,11 +150,10 @@ class GlosappApiClient:
             resp = self._session.get(url, headers=self._headers(), params=params, timeout=self.timeout)
             if resp.status_code == 200:
                 return resp.json()
-            logger.warning("GET /lotes falló con código %s: %s", resp.status_code, resp.text)
-            return {"total": 0, "limit": limit, "offset": offset, "items": []}
+            logger.warning("GET /lotes falló con código %s", resp.status_code)
         except requests.exceptions.RequestException as ex:
-            logger.debug("Error de red al consultar GET /lotes: %s", ex)
-            return {"total": 0, "limit": limit, "offset": offset, "items": []}
+            logger.debug("Error al consultar GET /lotes (%s)", type(ex).__name__)
+        return {"total": 0, "limit": limit, "offset": offset, "items": [], "error": True}
 
     def get_lote_por_id(
         self, id_lote: int, incluir_facturas: bool = True, incluir_detalles: bool = False

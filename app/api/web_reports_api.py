@@ -694,10 +694,29 @@ def create_app(
             return compromisos_store
 
     results = cache if cache is not None else TTLCache()
+    source_lock = Lock()
+    last_source = None
+
+    def source_version() -> tuple:
+        """Invalidar en el primer acceso tras un cambio, sin consultar credenciales."""
+        nonlocal last_source
+        with source_lock:
+            provider = getattr(report_svc, "custom_query_fn", None)
+            current = (
+                getattr(report_svc, "source_version", id(report_svc)),
+                getattr(provider, "source_version", None),
+                getattr(sql_prov, "source_version", id(sql_prov)),
+            )
+            if last_source is not None and current != last_source:
+                results.clear()
+            last_source = current
+            return current
 
     def cached(response: Response, key: tuple, loader: Callable[[], T], refresh: bool) -> T:
         try:
-            value, hit = results.get_or_load(key, loader, refresh=refresh)
+            value, hit = results.get_or_load(
+                key, loader, refresh=refresh, cacheable=lambda data: not getattr(data, "is_preview_data", False),
+            )
         except Exception as exc:
             logger.warning("No se pudo cargar el informe solicitado (%s)", type(exc).__name__)
             raise HTTPException(
@@ -711,7 +730,7 @@ def create_app(
     def load_report(response: Response, query: _ReportQuery, refresh: bool) -> ExternalGlosasReportData:
         return cached(
             response,
-            ("report", query, os.getenv("GLOSA_ALLOW_PREVIEW") == "1"),
+            ("report", source_version(), query, os.getenv("GLOSA_ALLOW_PREVIEW") == "1"),
             lambda: report_svc.fetch_report(
                 periodicity=query.periodicity,
                 fecha_desde=query.fecha_desde.isoformat(),
@@ -736,7 +755,7 @@ def create_app(
                 data = {key: value for key, value in data.items() if key != "compromisos"}
             return data
 
-        return cached(response, (method, query), fetch, refresh)
+        return cached(response, (method, source_version(), query), fetch, refresh)
 
     web_app = FastAPI(
         title="Glosaap Web Reports API",
@@ -1009,7 +1028,9 @@ def create_app(
             raise SqlUnavailableError("Mercurio no disponible.")
         eps_list = mercurio.get_eps() or []
         lotes_resp = mercurio.get_lotes(limit=200, desde=desde_str, codigo_eps=eps_clean) or {}
-        lotes = list(lotes_resp.get("items") or [])
+        if lotes_resp.get("error") or not isinstance(lotes_resp.get("items"), list):
+            raise SqlUnavailableError("No se pudieron consultar los lotes de Mercurio.")
+        lotes = list(lotes_resp["items"])
         metricas = list(mercurio.get_metricas_resumen(desde=desde_str) or [])
 
         total_lotes = len(lotes)

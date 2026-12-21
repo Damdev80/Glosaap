@@ -212,6 +212,25 @@ class TestExternalGlosasReportService:
         assert report.total_glosas > 0
         assert "HYC00 simulated SQL failure" not in report.source_note
 
+    def test_entity_filter_escapes_like_and_matches_literal_builder(self):
+        build_filter = DghSqlGlosasProvider._build_entity_filter_sql
+        literal = r"EPS_A%\["
+        for mode, count in (("entidad", 3), ("plan", 1)):
+            sql, params = build_filter(literal, mode)
+            assert sql.count(r"LIKE ? ESCAPE '\'") == count
+            assert params == [r"%EPS\_A\%\\\[%"] * count
+            records = [
+                {"entidad_eps": name, "plan_beneficios": name}
+                for name in (literal, literal.replace("_", "X"))
+            ]
+            report = ExternalGlosasReportService().build_report_from_records(
+                records, "MENSUAL", "2026-10-01", "2026-10-31", entidad_filter=literal, group_by_entity=mode,
+            )
+            assert [row["entidad_eps"] for row in report.registros] == [literal]
+        sql, params = build_filter("NIT:" + literal)
+        assert " = ?" in sql and "LIKE" not in sql
+        assert params == [literal]
+
     def test_dgh_sql_provider_query_and_mapping(self):
         fake_cursor = MagicMock()
         fake_cursor.description = [
@@ -661,6 +680,26 @@ class TestDashboardReportTabIntegration:
         assert not tab._loaded_once
         assert notify.call_args.kwargs["is_error"]
         assert "SQL no disponible" in notify.call_args.args[0]
+
+    def test_async_initial_sql_failure_retries_on_next_activation(self, monkeypatch):
+        monkeypatch.delenv("GLOSA_ALLOW_PREVIEW", raising=False)
+        service = ExternalGlosasReportService(custom_query_fn=lambda *_: [])
+        report = service.fetch_report()
+        service.fetch_report = MagicMock(side_effect=[SqlUnavailableError("offline"), report])
+        tab = GlosasReportTabView(page=MagicMock(), report_service=service)
+        with (
+            patch("app.ui.views.glosas_report_tab_view.threading.Thread") as thread,
+            patch.object(tab, "_notify") as notify,
+            patch.object(tab, "_render_report"),
+        ):
+            thread.return_value.start.side_effect = lambda: thread.call_args.kwargs["target"]()
+            notify.side_effect = lambda *args, **kwargs: tab.ensure_loaded()
+            tab.ensure_loaded()
+            assert not tab._loaded_once
+            tab.ensure_loaded()
+            tab.ensure_loaded()
+        assert tab._current_report is report
+        assert service.fetch_report.call_count == 2
 
     def test_dashboard_has_report_tab_and_switches_cleanly(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")

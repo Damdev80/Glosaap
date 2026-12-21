@@ -6,11 +6,15 @@ from datetime import date
 from unittest.mock import Mock
 
 import openpyxl
+import requests
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.api.cache import TTLCache
 from app.api.web_reports_api import create_app
 from app.service.compromisos_store import CompromisosStore
+from app.service.dgh_sql import DghSqlGlosasProvider
+from app.service.glosapp_api_client import GlosappApiClient
 from app.service.glosas_report_exporter import (
     ExternalGlosasReportService,
     ExternalTableSchema,
@@ -242,6 +246,27 @@ def test_analytics_overview_online_and_offline():
     off_resp = offline_client.get("/api/v1/analytics/overview")
     assert off_resp.status_code == 503
     assert off_resp.json()["detail"]["code"] == "SQL_UNAVAILABLE"
+
+
+def test_analytics_lotes_failure_is_not_cached_as_empty_success():
+    mercurio = GlosappApiClient(base_url="https://example.invalid", api_key="test")
+    mercurio.check_health = Mock(return_value={"ok": True})
+    mercurio.get_eps = mercurio.get_metricas_resumen = Mock(return_value=[])
+    empty = Mock(status_code=200)
+    empty.json.return_value = {"items": [], "total": 0}
+    mercurio._session.get = Mock(side_effect=[Mock(status_code=502), requests.Timeout(), empty])
+    client = TestClient(create_app(mercurio_client=mercurio, cache=TTLCache(ttl=60)))
+    url = "/api/v1/analytics/overview"
+    for _ in range(2):
+        response = client.get(url)
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "SQL_UNAVAILABLE"
+        assert response.headers["X-Cache"] == "MISS"
+    recovered = client.get(url)
+    assert recovered.status_code == 200
+    assert recovered.json()["kpis"]["total_lotes"] == 0
+    assert recovered.headers["X-Cache"] == "MISS"
+    assert client.get(url).headers["X-Cache"] == "HIT"
 
 
 def test_fase1_colombian_business_days_and_causal_category():
@@ -627,6 +652,65 @@ def test_unavailable_data_returns_503_and_preview_requires_opt_in(monkeypatch):
     assert "detalle interno" not in preview.text
     monkeypatch.delenv("GLOSA_ALLOW_PREVIEW")
     assert client.get("/api/v1/glosas/report").status_code == 503
+
+
+def test_preview_is_marked_in_exports_and_retries_sql_immediately(monkeypatch):
+    monkeypatch.setenv("GLOSA_ALLOW_PREVIEW", "1")
+    online = False
+
+    def query(*_):
+        if not online:
+            raise RuntimeError("offline")
+        return []
+
+    service = ExternalGlosasReportService(custom_query_fn=query)
+    client = TestClient(create_app(report_service=service, cache=TTLCache(ttl=60)))
+    url = "/api/v1/glosas/"
+    assert client.get(url + "report").json()["meta"]["is_preview_data"] is True
+    pdf = client.get(url + "export/pdf")
+    excel = client.get(url + "export/excel")
+    assert pdf.headers["X-Cache"] == excel.headers["X-Cache"] == "MISS"
+    warning = "DATOS DE PREVISUALIZACIÓN — NO OFICIALES"
+    reader = PdfReader(io.BytesIO(pdf.content))
+    assert all(warning in page.extract_text() for page in reader.pages)
+    workbook = openpyxl.load_workbook(io.BytesIO(excel.content))
+    assert warning in workbook["Resumen del Informe"]["A1"].value
+    workbook.close()
+
+    online = True
+    recovered = client.get(url + "report")
+    assert recovered.headers["X-Cache"] == "MISS"
+    assert recovered.json()["meta"]["is_preview_data"] is False
+    assert client.get(url + "report").headers["X-Cache"] == "HIT"
+
+
+def test_cache_tracks_report_provider_and_successful_sql_reconfiguration():
+    class SqlProvider(DghSqlGlosasProvider):
+        fetch_breakdowns = None
+
+        def __call__(self, *args, **kwargs):
+            return []
+
+    manager = Mock()
+    manager.save_credentials.side_effect = [False, True]
+    sql = SqlProvider(credential_manager=manager)
+    sql.fetch_devoluciones = Mock(side_effect=[{"origen": "a"}, {"origen": "b"}])
+    service = ExternalGlosasReportService(custom_query_fn=lambda *_: _sample_records())
+    client = TestClient(create_app(report_service=service, sql_provider=sql, cache=TTLCache(ttl=60)))
+    report = "/api/v1/glosas/report?periodicity=PERSONALIZADO&fecha_desde=2026-10-01&fecha_hasta=2026-11-30"
+    section = "/api/v1/glosas/devoluciones"
+    assert client.get(report).json()["kpis"]["valor_total_glosado"] > 0
+    assert client.get(report).headers["X-Cache"] == "HIT"
+    service.set_query_provider(sql)
+    assert client.get(report).json()["kpis"]["valor_total_glosado"] == 0
+    assert client.get(report).headers["X-Cache"] == "HIT"
+    assert client.get(section).json()["origen"] == "a"
+    assert client.get(section).headers["X-Cache"] == "HIT"
+    assert not sql.save_config("server", "db", "user", "test")
+    assert client.get(section).headers["X-Cache"] == "HIT"
+    assert sql.save_config("server", "db", "user", "test")
+    assert client.get(section).json()["origen"] == "b"
+    assert client.get(report).headers["X-Cache"] == "MISS"
 
 
 def test_empty_report_is_success_and_not_preview():

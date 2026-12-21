@@ -189,6 +189,8 @@ def export_to_pdf(report: ExternalGlosasReportData, target_path: str) -> str:
     border_col = (0.80, 0.84, 0.90)
 
     def draw_page_banner(title_suffix: str = ""):
+        if report.is_preview_data:
+            pdf.text(36, 586, "DATOS DE PREVISUALIZACIÓN — NO OFICIALES", size=11, bold=True, rgb=(0.75, 0, 0))
         pdf.rect(36, 536, 720, 44, fill_rgb=navy)
         pdf.text(48, 561, f"CLINICA LA CONCEPCION - INFORME EJECUTIVO DE GLOSAS{title_suffix}", size=13, bold=True, rgb=white)
         grouping_txt = "Plan de Beneficios" if report.entity_grouping_mode == "plan" else "NIT / Entidad"

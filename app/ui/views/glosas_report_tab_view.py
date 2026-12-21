@@ -431,7 +431,7 @@ class GlosasReportTabView:
 
     def ensure_loaded(self, sync: bool = False) -> None:
         """Carga inicial diferida al activar por primera vez la pestaña del informe."""
-        if self._loaded_once:
+        if self._loaded_once or self._is_busy:
             return
         self._loaded_once = True
         if sync or self.report_service.custom_query_fn is None:
@@ -601,6 +601,7 @@ class GlosasReportTabView:
                 self._current_report = report
                 self._render_report(report)
             except SqlUnavailableError as ex:
+                self._loaded_once = False
                 self._notify(str(ex), is_error=True)
             except Exception as ex:
                 logger.exception("Error consultando informe de glosas: %s", ex)
