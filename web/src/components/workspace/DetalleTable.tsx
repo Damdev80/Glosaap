@@ -8,20 +8,31 @@ import { formatCop, formatInt, formatShortDate } from "@/lib/format";
 import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { SeverityChip } from "@/components/ui/SeverityChip";
 
-function rowKey(rec: RegistroGlosa): string {
-  return [
-    rec.id_glosa,
-    rec.numero_factura,
-    rec.codigo_servicio,
-    rec.codigo_glosa,
-    rec.referencia_glosa_eps,
-    rec.fecha_glosa,
-    rec.valor_glosado,
-  ].join("|");
+const MOTIVO_LABELS: Record<string, string> = {
+  AU: "Autorizaciones",
+  CL: "Calidad",
+  CO: "Cobertura",
+  DE: "Devoluciones",
+  FA: "Facturación",
+  SO: "Soportes",
+  TA: "Tarifas",
+  OT: "Otros",
+};
+
+function motivoOf(rec: RegistroGlosa): string {
+  return (rec.motivo_general_codigo || "OT").toUpperCase();
 }
 
 // State lives in the container (via this hook) so it survives tab switches.
 export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilters) {
+  // Unique key per row: its position in the page received from the server.
+  // Field-based keys collide when two details share every visible field.
+  const keyByRow = useMemo(
+    () => new Map<RegistroGlosa, string>(items.map((rec, idx) => [rec, String(idx)])),
+    [items]
+  );
+  const rowKey = (rec: RegistroGlosa): string => keyByRow.get(rec) ?? "";
+
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [copiedNotice, setCopiedNotice] = useState(false);
 
@@ -38,6 +49,14 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     return Array.from(s).sort();
   }, [items]);
 
+  const detalleMotivoOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of items) s.add(motivoOf(r));
+    return Array.from(s)
+      .sort()
+      .map((code) => ({ code, label: MOTIVO_LABELS[code] || code }));
+  }, [items]);
+
   const detalleFiltered = useMemo(() => {
     return items.filter((r) => {
       if (detalleSemaforo !== "TODOS" && (r.semaforo_termino || "AL_DIA") !== detalleSemaforo) {
@@ -46,7 +65,7 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
       if (detalleCentro !== "TODOS" && (r.centro_costo || "") !== detalleCentro) {
         return false;
       }
-      if (detalleMotivo !== "TODOS" && !(r.codigo_glosa || "").toUpperCase().startsWith(detalleMotivo)) {
+      if (detalleMotivo !== "TODOS" && motivoOf(r) !== detalleMotivo) {
         return false;
       }
       if (detalleTipoServ !== "TODOS" && (r.tipo_servicio || "Servicio") !== detalleTipoServ) {
@@ -58,8 +77,8 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
   const selectedRecords = useMemo(() => {
     const keySet = new Set(selectedKeys);
-    return detalleFiltered.filter((rec) => keySet.has(rowKey(rec)));
-  }, [detalleFiltered, selectedKeys]);
+    return detalleFiltered.filter((rec) => keySet.has(keyByRow.get(rec) ?? ""));
+  }, [detalleFiltered, selectedKeys, keyByRow]);
 
   // Selection never outlives the data / filters it was made on
   useEffect(() => {
@@ -131,7 +150,9 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     detalleTipoServ,
     setDetalleTipoServ,
     detalleCentrosOptions,
+    detalleMotivoOptions,
     detalleFiltered,
+    rowKey,
     selectedRecords,
     selectedSum,
     allVisibleSelected,
@@ -160,7 +181,9 @@ export function DetalleTable({ state }: DetalleProps) {
     detalleTipoServ,
     setDetalleTipoServ,
     detalleCentrosOptions,
+    detalleMotivoOptions,
     detalleFiltered,
+    rowKey,
     allVisibleSelected,
     toggleAllVisible,
     toggleRow,
@@ -204,12 +227,11 @@ export function DetalleTable({ state }: DetalleProps) {
             className="focus-ring-clinical h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] px-2 text-[11px] font-medium text-[var(--text-primary)]"
           >
             <option value="TODOS">Motivo: Todos</option>
-            <option value="CL">CL · Calidad</option>
-            <option value="SO">SO · Soportes</option>
-            <option value="TA">TA · Tarifas</option>
-            <option value="AU">AU · Autorizaciones</option>
-            <option value="FA">FA · Facturación</option>
-            <option value="CO">CO · Cobertura</option>
+            {detalleMotivoOptions.map((m) => (
+              <option key={m.code} value={m.code}>
+                {m.code} · {m.label}
+              </option>
+            ))}
           </select>
 
           <select
