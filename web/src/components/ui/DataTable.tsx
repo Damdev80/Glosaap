@@ -61,7 +61,7 @@ export function useTableRows<T>(
   }
 
   return {
-    columns, filtered, rows, sort, toggleSort, filters, activeFilters, changeFilter,
+    source, columns, filtered, rows, sort, toggleSort, filters, activeFilters, changeFilter,
     hasFilters: Object.values(filters).some(value => value.trim() !== ""),
     clearFilters: () => setFilters({}),
   };
@@ -85,18 +85,25 @@ export function DataTable<T>({
   const { columns, rows, sort, filters, activeFilters, changeFilter } = table;
   const container = useRef<HTMLDivElement>(null);
   const virtual = rows.length > 200;
+  // Clave estable por identidad de fila: la caché de alturas sobrevive al ordenar/filtrar.
+  const rowIds = useMemo(() => {
+    const ids = new Map<T, number>();
+    table.source.forEach((row, i) => ids.set(row, i));
+    return ids;
+  }, [table.source]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => container.current,
     estimateSize: () => 48,
+    getItemKey: index => rowIds.get(rows[index]) ?? `i${index}`,
     overscan: 10,
     enabled: virtual,
   });
 
+  // Volver arriba solo cuando cambia el orden o el filtrado, no en cada render.
   useEffect(() => {
     if (container.current) container.current.scrollTop = 0;
-    if (virtual) virtualizer.measure();
-  }, [rows, virtual, virtualizer]);
+  }, [rows]);
 
   const items = virtualizer.getVirtualItems();
   const paddingTop = items[0]?.start ?? 0;
@@ -114,8 +121,8 @@ export function DataTable<T>({
       {activeFilters.length > 0 && (
         <div className="flex flex-wrap gap-2 border-b border-[var(--border-default)] px-3 py-2">
           {activeFilters.map(({ label }) => (
-            <label key={label} className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
-              {label}
+            <div key={label} className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)]">
+              <span aria-hidden="true">{label}</span>
               <input
                 type="search"
                 aria-label={`Filtrar por ${label}`}
@@ -126,7 +133,7 @@ export function DataTable<T>({
               <button type="button" className="focus-ring-clinical p-1" aria-label={`Quitar filtro de ${label}`} onClick={() => changeFilter(label)}>
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
-            </label>
+            </div>
           ))}
         </div>
       )}
@@ -137,7 +144,7 @@ export function DataTable<T>({
           <table
             aria-label={label}
             aria-rowcount={virtual ? rows.length + 1 + (footer ? 1 : 0) : undefined}
-            className={`report-table w-full border-collapse text-left text-xs ${leadingHeader ? "report-table-controls" : ""}`}
+            className={`report-table w-full border-collapse text-left text-xs [&>tfoot]:sticky [&>tfoot]:bottom-0 [&>tfoot]:z-10 ${leadingHeader ? "report-table-controls" : ""}`}
           >
             <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
               <tr className="border-b border-[var(--border-subtle)]">
@@ -177,17 +184,22 @@ export function DataTable<T>({
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {virtual && paddingTop > 0 && (
-                <tr aria-hidden="true"><td colSpan={span} style={{ height: paddingTop }} /></tr>
+                <tr aria-hidden="true" className="border-0"><td colSpan={span} className="border-0 p-0" style={{ height: paddingTop }} /></tr>
               )}
               {virtual
-                ? items.map(({ index }) => React.cloneElement(children(rows[index], index), {
-                    "data-index": index,
-                    "aria-rowindex": index + 2,
-                    ref: virtualizer.measureElement,
-                  }))
+                ? items.map(({ index }) => {
+                    const element = children(rows[index], index);
+                    // Un Fragment (fila + fila expandible) no admite ref ni atributos: se usa la altura estimada.
+                    if (element.type === React.Fragment) return element;
+                    return React.cloneElement(element, {
+                      "data-index": index,
+                      "aria-rowindex": index + 2,
+                      ref: virtualizer.measureElement,
+                    });
+                  })
                 : rows.map(children)}
               {virtual && paddingBottom > 0 && (
-                <tr aria-hidden="true"><td colSpan={span} style={{ height: paddingBottom }} /></tr>
+                <tr aria-hidden="true" className="border-0"><td colSpan={span} className="border-0 p-0" style={{ height: paddingBottom }} /></tr>
               )}
             </tbody>
             {footer}
