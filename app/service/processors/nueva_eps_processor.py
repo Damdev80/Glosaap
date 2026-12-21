@@ -7,7 +7,7 @@ import unicodedata
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import openpyxl
 import pandas as pd
@@ -15,12 +15,14 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from app.config.settings import HOMOLOGADOR_FILES, logger
-from app.service.dgh_sql_provider import DghSqlGlosasProvider
 from app.service.processors.base_processor import BaseProcessor
 from app.service.processors.previsora_processor import (
     GENUSUARIO4_FIJO,
     OBJECIONES_COLUMNS,
 )
+
+if TYPE_CHECKING:
+    from app.service.dgh_sql_provider import DghSqlGlosasProvider
 
 
 def _norm_text(value: Any) -> str:
@@ -163,6 +165,8 @@ class NuevaEpsProcessor(BaseProcessor):
         provider = self.sql_provider
         if provider is None:
             try:
+                from app.service.dgh_sql_provider import DghSqlGlosasProvider
+
                 provider = DghSqlGlosasProvider(timeout=8)
                 test = provider.test_connection()
                 if not test.get("ok"):

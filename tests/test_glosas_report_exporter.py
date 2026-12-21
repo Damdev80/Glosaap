@@ -777,7 +777,7 @@ class TestDashboardReportTabIntegration:
         assert len(tab_offline._get_filtered_subview_items()) == 1
 
         tab_offline._set_subview("conceptos")
-        tab_offline._clase_concepto_filter.value = "Ninguno"
+        tab_offline._clase_concepto_filter.value = "Administrativa"
         assert len(tab_offline._get_filtered_subview_items()) >= 1
         tab_offline._clear_table_filters()
         assert tab_offline._tipo_servicio_filter.value == "TODOS"

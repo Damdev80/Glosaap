@@ -1,14 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import {
   Activity,
   Building2,
   CalendarRange,
-  ChevronDown,
-  ChevronUp,
   ChevronsLeft,
   ChevronsRight,
+  ClipboardCheck,
+  Coins,
   FileSpreadsheet,
   Gauge,
   GitBranch,
@@ -16,8 +16,7 @@ import {
   Moon,
   PieChart,
   Pill,
-  RefreshCw,
-  Search,
+  RotateCcw,
   Sun,
   Users,
   X,
@@ -28,6 +27,9 @@ import { useTheme } from "@/components/ThemeProvider";
 
 export type SidebarActiveKey =
   | ReportTableTab
+  | "devoluciones"
+  | "inventario"
+  | "recaudo"
   | "trazabilidad"
   | "telemetria";
 
@@ -50,7 +52,7 @@ interface WorkspaceSidebarProps {
 }
 
 const MAIN_MENU: Array<{
-  key: ReportTableTab;
+  key: ReportTableTab | "devoluciones";
   label: string;
   shortcut: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -62,41 +64,31 @@ const MAIN_MENU: Array<{
   { key: "motivos", label: "Top Motivos", shortcut: "Alt+5", icon: PieChart },
   { key: "conceptos", label: "Top Conceptos", shortcut: "Alt+6", icon: Layers },
   { key: "facturadores", label: "Por Facturador", shortcut: "Alt+7", icon: Users },
+  { key: "devoluciones", label: "Devoluciones", shortcut: "Alt+8", icon: RotateCcw },
 ];
 
 const ANALYTICS_MENU: Array<{
-  key: Exclude<NavSectionKey, "informe">;
+  key: Exclude<NavSectionKey, "informe" | "devoluciones">;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
+  { key: "inventario", label: "Inventario y Gestión", icon: ClipboardCheck },
+  { key: "recaudo", label: "Recaudo y Reincidencia", icon: Coins },
   { key: "trazabilidad", label: "Trazabilidad", icon: GitBranch },
-  { key: "telemetria", label: "Telemetria", icon: Gauge },
+  { key: "telemetria", label: "Telemetría", icon: Gauge },
 ];
 
 export function WorkspaceSidebar({
   activeKey,
   health,
-  entidades,
-  selectedEntidad,
-  searchValue,
-  searchInputRef,
   collapsed,
   mobileOpen,
   monthsCount = 0,
   onToggleCollapse,
   onCloseMobile,
   onSelectItem,
-  onSelectEntidad,
-  onSearchChange,
-  onRefresh,
 }: WorkspaceSidebarProps) {
   const { theme, toggleTheme } = useTheme();
-  const [entitiesOpen, setEntitiesOpen] = useState(true);
-  const topEntities = entidades.slice(0, 6);
-  const maxEntityGlosas = Math.max(
-    ...topEntities.map((e) => Number(e.cantidad_glosas || 0)),
-    1
-  );
 
   const renderSidebarBody = (isCollapsed: boolean) => (
     <aside
@@ -113,7 +105,7 @@ export function WorkspaceSidebar({
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#188DCC] text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] text-white">
               <Activity className="h-4 w-4" aria-hidden="true" />
             </div>
             {!isCollapsed && (
@@ -122,7 +114,7 @@ export function WorkspaceSidebar({
                   Glosaap
                 </p>
                 <p className="truncate text-[11px] text-[var(--text-muted)]">
-                  Clinica La Concepcion
+                  Clínica La Concepción
                 </p>
               </div>
             )}
@@ -151,28 +143,6 @@ export function WorkspaceSidebar({
           >
             <ChevronsRight className="h-3.5 w-3.5" />
           </button>
-        )}
-
-        {/* Quick Search */}
-        {!isCollapsed && (
-          <div className="relative mt-2.5">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--text-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchValue}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Filtrar..."
-              aria-label="Filtro rapido en sidebar"
-              className="focus-ring-clinical h-8 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] pl-8 pr-12 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)]"
-            />
-            <span className="pointer-events-none absolute right-2 top-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-              Ctrl K
-            </span>
-          </div>
         )}
       </div>
 
@@ -228,14 +198,14 @@ export function WorkspaceSidebar({
           </nav>
         </div>
 
-        {/* ANALITICA MERCURIO */}
+        {/* ANALÍTICA MERCURIO */}
         <div>
           {!isCollapsed && (
             <p className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              Analitica Mercurio
+              Analítica Mercurio
             </p>
           )}
-          <nav className="space-y-0.5" aria-label="Analitica Mercurio">
+          <nav className="space-y-0.5" aria-label="Analítica Mercurio">
             {ANALYTICS_MENU.map((item) => {
               const Icon = item.icon;
               const isActive = activeKey === item.key;
@@ -268,81 +238,9 @@ export function WorkspaceSidebar({
             })}
           </nav>
         </div>
-
-        {/* ENTIDADES NIT CON BARRA PROPORCIONAL */}
-        {!isCollapsed && topEntities.length > 0 && (
-          <div>
-            <button
-              type="button"
-              onClick={() => setEntitiesOpen((p) => !p)}
-              aria-expanded={entitiesOpen}
-              className="focus-ring-clinical mb-1.5 flex w-full items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
-            >
-              {entitiesOpen ? (
-                <ChevronUp className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3 w-3" aria-hidden="true" />
-              )}
-              Entidades (NIT)
-            </button>
-
-            {entitiesOpen && (
-              <div className="space-y-1">
-                {topEntities.map((ent, idx) => {
-                  const isSel = selectedEntidad === ent.filter_key;
-                  const volPct = Math.max(
-                    (Number(ent.cantidad_glosas || 0) / maxEntityGlosas) * 100,
-                    5
-                  );
-                  return (
-                    <button
-                      key={`${ent.filter_key}-${idx}`}
-                      type="button"
-                      onClick={() =>
-                        onSelectEntidad(isSel ? "TODAS" : ent.filter_key)
-                      }
-                      title={`${ent.entidad} · NIT ${ent.nit || "S/N"} · ${ent.cantidad_glosas} glosas`}
-                      className={`focus-ring-clinical w-full rounded-xl px-2.5 py-1.5 text-left transition-colors duration-150 ${
-                        isSel
-                          ? "border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                          : "hover:bg-[var(--bg-surface-elevated)]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span
-                          className={`truncate ${
-                            isSel
-                              ? "font-bold text-[var(--accent-primary)]"
-                              : "font-medium text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {ent.entidad}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-[var(--text-muted)]">
-                          {ent.cantidad_glosas}
-                        </span>
-                      </div>
-
-                      {/* Proportional volume bar */}
-                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]">
-                        <div
-                          className="h-full rounded-full transition-all duration-200"
-                          style={{
-                            width: `${volPct}%`,
-                            backgroundColor: isSel ? "#188DCC" : "#94a3b8",
-                          }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
-      {/* Bottom Theme Toggle & SQL Status Card */}
+      {/* Bottom Theme Toggle & Last Sync Timestamp */}
       <div className="space-y-1 border-t border-[var(--border-default)] p-3">
         <button
           type="button"
@@ -362,37 +260,23 @@ export function WorkspaceSidebar({
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          title="Recargar datos (Alt+R)"
-          className={`focus-ring-clinical flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-primary)] ${
-            isCollapsed ? "justify-center px-0" : ""
-          }`}
-        >
-          <RefreshCw className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-          {!isCollapsed && <span>Recargar Datos</span>}
-        </button>
-
         {!isCollapsed && (
-          <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-2.5">
+          <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-2.5 py-2 text-[11px]">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
                 health?.sql.ok ? "bg-emerald-500" : "bg-amber-500"
               }`}
               aria-hidden="true"
             />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                {health?.sql.ok
-                  ? health.sql.database || "DGEMPRES91"
-                  : "Previsualizacion"}
+            <div className="min-w-0 leading-tight">
+              <p className="truncate font-semibold text-[var(--text-primary)]">
+                {health?.sql.ok ? `${health.sql.database || "DGEMPRES91"} · En línea` : "Previsualización"}
               </p>
-              <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                {health?.sql.ok
-                  ? `En linea · ${health.sql.latest_date || "activo"}`
-                  : "Sin conexion SQL"}
-              </p>
+              {health?.sql.latest_date && (
+                <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                  Últ. act: {health.sql.latest_date}
+                </p>
+              )}
             </div>
           </div>
         )}

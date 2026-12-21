@@ -32,10 +32,10 @@ export function ExpandToggleButton({
       aria-expanded={expanded}
       aria-label={label}
       title={expanded ? "Ocultar detalle" : "Ver motivos, entidades y facturas"}
-      className={`focus-ring-clinical inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 ${
+      className={`focus-ring-clinical inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors duration-150 ${
         expanded
-          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
-          : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--accent-primary)] hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+          ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+          : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-1)] hover:text-[var(--accent-primary)]"
       }`}
     >
       <motion.span

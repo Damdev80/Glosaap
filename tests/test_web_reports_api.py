@@ -6,11 +6,16 @@ import io
 import openpyxl
 from fastapi.testclient import TestClient
 
+from datetime import date
+
 from app.api.web_reports_api import create_app
+from app.service.compromisos_store import CompromisosStore
 from app.service.glosas_report_exporter import (
     ExternalGlosasReportService,
     ExternalTableSchema,
     GlosasReportExporter,
+    calcular_vencimiento_glosa,
+    classify_categoria_causal,
 )
 
 
@@ -238,3 +243,353 @@ def test_analytics_overview_online_and_offline():
     off_data = off_resp.json()
     assert off_data["connected"] is False
     assert off_data["lotes"] == []
+
+
+def test_fase1_colombian_business_days_and_causal_category():
+    assert classify_categoria_causal("CL") == "Asistencial"
+    assert classify_categoria_causal("ta") == "Contractual"
+    assert classify_categoria_causal("CO") == "Contractual"
+    assert classify_categoria_causal("FA") == "Administrativa"
+    assert classify_categoria_causal("DE") == "Administrativa"
+
+    # 2026-12-07 (lunes) -> 2026-12-08 es festivo (Inmaculada Concepcion),
+    # 2026-12-25 es festivo (Navidad). 15 dias habiles desde 2026-12-07
+    # cae el 2026-12-30.
+    v_al_dia = calcular_vencimiento_glosa("2026-12-07", hoy=date(2026, 12, 14))
+    assert v_al_dia["fecha_vencimiento"] == "2026-12-30"
+    assert v_al_dia["semaforo_termino"] == "AL_DIA"
+    assert v_al_dia["dias_habiles_restantes"] > 3
+
+    v_prox = calcular_vencimiento_glosa("2026-12-07", hoy=date(2026, 12, 28))
+    assert v_prox["semaforo_termino"] == "PROXIMA_A_VENCER"
+    assert 0 <= v_prox["dias_habiles_restantes"] <= 3
+
+    v_vencida = calcular_vencimiento_glosa("2026-12-07", hoy=date(2027, 1, 5))
+    assert v_vencida["semaforo_termino"] == "VENCIDA"
+    assert v_vencida["dias_habiles_restantes"] < 0
+
+
+def test_fase1_report_enriches_devoluciones_and_semaforo():
+    records = _sample_records()
+    records.append(
+        {
+            "id_glosa": "DEV-2001",
+            "referencia_glosa_eps": "REF-DEV-1",
+            "fecha_glosa": "2026-10-01",
+            "fecha_factura": "2026-09-25",
+            "fecha_servicio": "2026-10-01",
+            "fecha_registro_glosa": "2026-10-02",
+            "dias_factura_glosa": 6,
+            "numero_factura": "FAC-9999",
+            "nit_entidad": "890102030",
+            "entidad_eps": "MUTUALSER EPS",
+            "plan_beneficios": "SUBSIDIADO",
+            "codigo_glosa": "DE0101",
+            "concepto_glosa": "DEVOLUCION POR SOPORTES",
+            "valor_facturado": 900000.0,
+            "valor_glosado": 900000.0,
+            "estado_glosa": "Confirmado",
+            "tipo_objecion": "Devolucion",
+            "estado_cxc": "Factura Devuelta",
+            "usuario_auditor": "AUDITOR2",
+            "codigo_servicio": "SER001",
+            "tipo_servicio": "Procedimiento",
+            "servicio_glosado": "CIRUGIA GENERAL",
+            "codigo_cum": "",
+            "codigo_ium": "",
+            "codigo_centro_costo": "CC02",
+            "centro_costo": "CIRUGIA",
+            "observacion_general": "Factura devuelta",
+        }
+    )
+
+    def _custom_query(f_desde, f_hasta, entidad_filter=None, group_by_entity="entidad"):
+        return list(records)
+
+    _custom_query.supports_entity_grouping = True  # type: ignore[attr-defined]
+    service = ExternalGlosasReportService(
+        schema=ExternalTableSchema(database_name="DGEMPRES91", table_name="CRNRECOBJC"),
+        custom_query_fn=_custom_query,
+    )
+    app = create_app(
+        report_service=service,
+        sql_provider=_FakeSqlProvider(),
+        exporter=GlosasReportExporter(),
+        mercurio_client=_FakeMercurioClient(online=True),
+    )
+    client = TestClient(app)
+
+    resp = client.get("/api/v1/glosas/report", params={"periodicity": "TRIMESTRAL"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["kpis"]["cantidad_devoluciones"] == 1
+    assert data["kpis"]["valor_devoluciones"] == 900000.0
+    assert data["kpis"]["cantidad_glosas_netas"] == 2
+    assert "Devolucion" in data["available_filters"]["tipos_objecion"]
+    assert "VENCIDA" in data["available_filters"]["semaforos_termino"]
+
+    # Filtrar solo Devolucion
+    dev_resp = client.get(
+        "/api/v1/glosas/report",
+        params={"periodicity": "TRIMESTRAL", "tipo_objecion": "Devolucion"},
+    )
+    assert dev_resp.status_code == 200
+    dev_data = dev_resp.json()
+    assert dev_data["registros_page"]["total_filtered"] == 1
+    item = dev_data["registros_page"]["items"][0]
+    assert item["tipo_objecion"] == "Devolucion"
+    assert item["categoria_causal"] == "Administrativa"
+    assert item["semaforo_termino"] == "VENCIDA"
+
+
+def test_fase2_inventario_gestion_endpoint(tmp_path):
+    records = _sample_records()
+
+    class _FakeSqlFase2(_FakeSqlProvider):
+        def fetch_inventario_y_gestion(self, fecha_desde, fecha_hasta, entidad_filter=None, group_by_entity="entidad"):
+            return {
+                "fecha_desde": str(fecha_desde),
+                "fecha_hasta": str(fecha_hasta),
+                "inventario_pendiente": {
+                    "resumen": {
+                        "total_recepciones_pendientes": 1,
+                        "total_facturas_pendientes": 1,
+                        "total_items_pendientes": 3,
+                        "valor_total_pendiente": 450000.0,
+                        "por_estado_cxc": [
+                            {"estado_codigo": 3, "estado_nombre": "Objetada", "facturas": 4, "saldo_pendiente": 1200000.0}
+                        ],
+                    },
+                    "pendientes": [
+                        {
+                            "id_glosa": "REC-77",
+                            "numero_factura": "FAC-7701",
+                            "fecha_glosa": "2026-10-01",
+                            "nit_entidad": "890102030",
+                            "entidad_eps": "MUTUALSER EPS",
+                            "tipo_objecion": "Glosa",
+                            "estado_cxc": "Glosa Inicial",
+                            "items_pendientes": 3,
+                            "valor_pendiente": 450000.0,
+                        }
+                    ],
+                },
+                "aceptacion_y_tramite": {
+                    "resumen": {
+                        "total_tramites": 2,
+                        "valor_objetado_tramitado": 1000000.0,
+                        "valor_aceptado": 250000.0,
+                        "valor_nota_credito": 250000.0,
+                        "valor_levantado": 750000.0,
+                        "tasa_aceptacion_pct": 25.0,
+                        "tasa_levantamiento_pct": 75.0,
+                    },
+                    "por_centro_costo": [],
+                    "por_entidad": [],
+                },
+                "conciliaciones": {
+                    "resumen": {
+                        "total_conciliaciones": 1,
+                        "valor_soportado": 500000.0,
+                        "valor_aceptado": 100000.0,
+                        "valor_conciliado": 400000.0,
+                        "valor_pendiente": 0.0,
+                        "efectividad_conciliacion_pct": 80.0,
+                    },
+                    "detalle": [],
+                },
+            }
+
+    def _custom_query(f_desde, f_hasta, entidad_filter=None, group_by_entity="entidad"):
+        return list(records)
+
+    _custom_query.supports_entity_grouping = True  # type: ignore[attr-defined]
+    app = create_app(
+        report_service=ExternalGlosasReportService(
+            schema=ExternalTableSchema(database_name="DGEMPRES91", table_name="CRNRECOBJC"),
+            custom_query_fn=_custom_query,
+        ),
+        sql_provider=_FakeSqlFase2(),
+        exporter=GlosasReportExporter(),
+        mercurio_client=_FakeMercurioClient(online=True),
+        compromisos_store=CompromisosStore(tmp_path / "comp_f2.db"),
+    )
+    client = TestClient(app)
+
+    resp = client.get("/api/v1/glosas/inventario-gestion", params={"periodicity": "MENSUAL"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is True
+    assert body["inventario_pendiente"]["resumen"]["vencidas_pendientes"] == 1
+    assert body["inventario_pendiente"]["pendientes"][0]["semaforo_termino"] == "VENCIDA"
+    assert body["aceptacion_y_tramite"]["resumen"]["tasa_aceptacion_pct"] == 25.0
+
+
+def test_fase3_recaudo_reincidencia_and_compromisos_crud(tmp_path):
+    records = _sample_records()
+
+    class _FakeSqlFase3(_FakeSqlProvider):
+        def fetch_recaudo_y_reincidencia(self, fecha_desde, fecha_hasta, entidad_filter=None, group_by_entity="entidad"):
+            return {
+                "fecha_desde": str(fecha_desde),
+                "fecha_hasta": str(fecha_hasta),
+                "recaudo": {
+                    "resumen": {
+                        "total_facturas": 2,
+                        "valor_facturado": 2000000.0,
+                        "valor_glosado": 500000.0,
+                        "saldo_actual": 300000.0,
+                        "abonos_totales": 1500000.0,
+                        "recaudo_caja_periodo": 600000.0,
+                        "traslados_pagos": 200000.0,
+                        "notas_credito": 100000.0,
+                        "recaudo_efectivo": 1700000.0,
+                        "tasa_recaudo_pct": 85.0,
+                    },
+                    "por_entidad": [],
+                    "facturas": [],
+                },
+                "reincidencia": [
+                    {
+                        "codigo_centro_costo": "1100",
+                        "nombre_centro_costo": "CIRUGIA",
+                        "codigo_motivo": "FA0602",
+                        "nombre_motivo": "Dispositivos incluidos",
+                        "ocurrencias": 8,
+                        "facturas_afectadas": 4,
+                        "meses_con_incidencia": 2,
+                        "valor_glosado": 3200000.0,
+                    }
+                ],
+            }
+
+    def _custom_query(f_desde, f_hasta, entidad_filter=None, group_by_entity="entidad"):
+        return list(records)
+
+    _custom_query.supports_entity_grouping = True  # type: ignore[attr-defined]
+    app = create_app(
+        report_service=ExternalGlosasReportService(
+            schema=ExternalTableSchema(database_name="DGEMPRES91", table_name="CRNRECOBJC"),
+            custom_query_fn=_custom_query,
+        ),
+        sql_provider=_FakeSqlFase3(),
+        exporter=GlosasReportExporter(),
+        mercurio_client=_FakeMercurioClient(online=True),
+        compromisos_store=CompromisosStore(tmp_path / "comp_f3.db"),
+    )
+    client = TestClient(app)
+
+    # Crear compromiso
+    create_resp = client.post(
+        "/api/v1/glosas/compromisos",
+        json={
+            "causal": "FA0602 - Materiales",
+            "centro_costo": "CIRUGIA",
+            "responsable": "Coordinacion Cirugia",
+            "fecha_limite": "2026-12-30",
+            "observacion": "Revisar paquetes Qx",
+        },
+    )
+    assert create_resp.status_code == 200
+    created_id = create_resp.json()["item"]["id"]
+
+    # Consultar endpoint consolidado
+    rec_resp = client.get("/api/v1/glosas/recaudo-reincidencia", params={"periodicity": "MENSUAL"})
+    assert rec_resp.status_code == 200
+    rec_data = rec_resp.json()
+    assert rec_data["recaudo"]["resumen"]["recaudo_efectivo"] == 1700000.0
+    assert rec_data["reincidencia"][0]["ocurrencias"] == 8
+    assert len(rec_data["compromisos"]) == 1
+
+    # Actualizar estado
+    patch_resp = client.patch(
+        f"/api/v1/glosas/compromisos/{created_id}",
+        json={"estado": "CUMPLIDO"},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["item"]["estado"] == "CUMPLIDO"
+
+    # Eliminar compromiso
+    del_resp = client.delete(f"/api/v1/glosas/compromisos/{created_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+
+
+def test_devoluciones_endpoint(tmp_path):
+    records = _sample_records()
+
+    class _FakeSqlDevoluciones(_FakeSqlProvider):
+        def fetch_devoluciones(self, fecha_desde, fecha_hasta, entidad_filter=None, group_by_entity="entidad"):
+            return {
+                "fecha_desde": str(fecha_desde),
+                "fecha_hasta": str(fecha_hasta),
+                "resumen": {
+                    "total_devoluciones": 1,
+                    "total_facturas": 1,
+                    "valor_total_devuelto": 88289199.0,
+                    "promedio_por_devolucion": 88289199.0,
+                },
+                "por_motivo": [
+                    {
+                        "codigo_concepto": "DE4401",
+                        "nombre_concepto": "Profesional fuera de red",
+                        "cantidad": 1,
+                        "facturas": 1,
+                        "valor_devuelto": 88289199.0,
+                        "participacion_pct": 100.0,
+                    }
+                ],
+                "por_entidad": [
+                    {
+                        "nit_entidad": "890102030",
+                        "entidad_eps": "MUTUALSER EPS",
+                        "cantidad": 1,
+                        "facturas": 1,
+                        "valor_devuelto": 88289199.0,
+                        "participacion_pct": 100.0,
+                    }
+                ],
+                "detalle": [
+                    {
+                        "id_glosa": "230115",
+                        "referencia_glosa_eps": "REF-DEV-15",
+                        "numero_factura": "FC0000835532",
+                        "fecha_factura": "2026-10-01",
+                        "fecha_glosa": "2026-10-05",
+                        "nit_entidad": "890102030",
+                        "entidad_eps": "MUTUALSER EPS",
+                        "codigo_glosa": "DE4401",
+                        "concepto_glosa": "Profesional fuera de red",
+                        "estado_cxc": "Factura Devuelta",
+                        "valor_facturado": 88289199.0,
+                        "valor_devuelto": 88289199.0,
+                        "observacion_general": "Devolucion completa",
+                    }
+                ],
+            }
+
+    def _custom_query(f_desde, f_hasta, entidad_filter=None, group_by_entity="entidad"):
+        return list(records)
+
+    _custom_query.supports_entity_grouping = True  # type: ignore[attr-defined]
+    app = create_app(
+        report_service=ExternalGlosasReportService(
+            schema=ExternalTableSchema(database_name="DGEMPRES91", table_name="CRNRECOBJC"),
+            custom_query_fn=_custom_query,
+        ),
+        sql_provider=_FakeSqlDevoluciones(),
+        exporter=GlosasReportExporter(),
+        mercurio_client=_FakeMercurioClient(online=True),
+        compromisos_store=CompromisosStore(tmp_path / "comp_dev.db"),
+    )
+    client = TestClient(app)
+
+    resp = client.get("/api/v1/glosas/devoluciones", params={"periodicity": "MENSUAL"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is True
+    assert body["resumen"]["total_devoluciones"] == 1
+    assert body["resumen"]["vencidas"] == 1
+    assert body["detalle"][0]["semaforo_termino"] == "VENCIDA"
+    assert body["por_motivo"][0]["codigo_concepto"] == "DE4401"

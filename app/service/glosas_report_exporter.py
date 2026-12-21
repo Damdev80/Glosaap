@@ -88,7 +88,173 @@ MOTIVO_GENERAL_MAP: dict[str, str] = {
     "CO": "COBERTURA",
     "CL": "CALIDAD",
     "FA": "FACTURACIÓN",
+    "DE": "DEVOLUCIONES",
 }
+
+CATEGORIA_CAUSAL_MAP: dict[str, str] = {
+    "CL": "Asistencial",
+    "TA": "Contractual",
+    "CO": "Contractual",
+    "FA": "Administrativa",
+    "SO": "Administrativa",
+    "AU": "Administrativa",
+    "DE": "Administrativa",
+    "OT": "Administrativa",
+}
+
+
+def classify_categoria_causal(codigo_motivo_general: str) -> str:
+    """Clasifica el motivo general en Administrativa, Contractual o Asistencial."""
+    cod = str(codigo_motivo_general or "").strip().upper()
+    return CATEGORIA_CAUSAL_MAP.get(cod, "Administrativa")
+
+
+def _parse_date_only(value: Any) -> date | None:
+    """Convierte datetime, date o string comun (ISO, YYYYMMDD, DD/MM/YYYY) a date."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return None
+    iso_part = raw[:10]
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(iso_part, fmt).date()
+        except ValueError:
+            continue
+    if len(raw) >= 8 and raw[:8].isdigit():
+        try:
+            return datetime.strptime(raw[:8], "%Y%m%d").date()
+        except ValueError:
+            pass
+    parsed = parse_email_date(raw)
+    return parsed.date() if parsed is not None else None
+
+
+def _easter_sunday(year: int) -> date:
+    """Calcula el domingo de Pascua (algoritmo gregoriano) para festivos moviles."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l_val = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_val) // 451
+    month = (h + l_val - 7 * m + 114) // 31
+    day = ((h + l_val - 7 * m + 114) % 31) + 1
+    return date(year, month, day)
+
+
+def _emiliani_monday(d: date) -> date:
+    """Traslada un festivo al lunes siguiente segun Ley 51 de 1983 (Colombia)."""
+    if d.weekday() == 0:
+        return d
+    return d + timedelta(days=(7 - d.weekday()))
+
+
+def _colombia_holidays(year: int) -> set[date]:
+    """Retorna el conjunto de festivos oficiales de Colombia para un anio dado."""
+    easter = _easter_sunday(year)
+    holidays = {
+        date(year, 1, 1),   # Ano Nuevo
+        date(year, 5, 1),   # Dia del Trabajo
+        date(year, 7, 20),  # Independencia
+        date(year, 8, 7),   # Batalla de Boyaca
+        date(year, 12, 8),  # Inmaculada Concepcion
+        date(year, 12, 25), # Navidad
+        easter - timedelta(days=3),  # Jueves Santo
+        easter - timedelta(days=2),  # Viernes Santo
+    }
+    # Ley Emiliani (lunes siguiente)
+    for fixed_d in (
+        date(year, 1, 6),
+        date(year, 3, 19),
+        date(year, 6, 29),
+        date(year, 8, 15),
+        date(year, 10, 12),
+        date(year, 11, 1),
+        date(year, 11, 11),
+    ):
+        holidays.add(_emiliani_monday(fixed_d))
+    # Festivos moviles ligados a Pascua trasladados a lunes
+    for offset in (43, 64, 71):
+        holidays.add(easter + timedelta(days=offset))
+    return holidays
+
+
+def is_colombian_business_day(d: date, holiday_cache: dict[int, set[date]] | None = None) -> bool:
+    """True si la fecha es dia habil en Colombia (lunes-viernes no festivo)."""
+    if d.weekday() >= 5:
+        return False
+    if holiday_cache is not None:
+        hols = holiday_cache.setdefault(d.year, _colombia_holidays(d.year))
+    else:
+        hols = _colombia_holidays(d.year)
+    return d not in hols
+
+
+def calcular_vencimiento_glosa(
+    fecha_glosa: Any,
+    hoy: date | None = None,
+    dias_habiles_plazo: int = 15,
+    holiday_cache: dict[int, set[date]] | None = None,
+) -> dict[str, Any]:
+    """Calcula vencimiento a 15 dias habiles (Colombia) y semaforo de riesgo."""
+    start_d = _parse_date_only(fecha_glosa)
+    if start_d is None:
+        return {
+            "fecha_vencimiento": "",
+            "dias_habiles_transcurridos": 0,
+            "dias_habiles_restantes": dias_habiles_plazo,
+            "semaforo_termino": "AL_DIA",
+        }
+
+    ref_today = hoy or date.today()
+    cache = holiday_cache if holiday_cache is not None else {}
+
+    # Fecha de vencimiento = start_d + dias_habiles_plazo dias habiles
+    cursor = start_d
+    added = 0
+    while added < dias_habiles_plazo:
+        cursor += timedelta(days=1)
+        if is_colombian_business_day(cursor, cache):
+            added += 1
+    due_date = cursor
+
+    # Dias habiles transcurridos desde start_d hasta ref_today
+    if ref_today <= start_d:
+        elapsed = 0
+    else:
+        elapsed = 0
+        c = start_d
+        while c < ref_today:
+            c += timedelta(days=1)
+            if is_colombian_business_day(c, cache):
+                elapsed += 1
+
+    restantes = dias_habiles_plazo - elapsed
+    if restantes < 0:
+        semaforo = "VENCIDA"
+    elif restantes <= 3:
+        semaforo = "PROXIMA_A_VENCER"
+    else:
+        semaforo = "AL_DIA"
+
+    return {
+        "fecha_vencimiento": due_date.isoformat(),
+        "dias_habiles_transcurridos": elapsed,
+        "dias_habiles_restantes": restantes,
+        "semaforo_termino": semaforo,
+    }
 
 
 def classify_motivo_general(codigo: str) -> tuple[str, str]:
@@ -482,6 +648,8 @@ class ExternalGlosasReportService:
                     "centro_costo": str(self.schema.resolve_value(row, "centro_costo", "")).strip(),
                     "observacion_general": str(self.schema.resolve_value(row, "observacion_general", "")).strip(),
                     "estado_glosa": estado_val,
+                    "tipo_objecion": str(row.get("TipoObjecion") or row.get("tipo_objecion") or ("Devolucion" if motivo_gen_cod == "DE" else "Glosa")).strip(),
+                    "estado_cxc": str(row.get("EstadoObjecionCXC") or row.get("estado_cxc") or ("Factura Devuelta" if motivo_gen_cod == "DE" else "Glosa Inicial")).strip(),
                     "usuario_auditor": str(self.schema.resolve_value(row, "usuario_auditor", "")).strip(),
                     "valor_facturado": round(val_facturado, 2),
                     "valor_glosado": round(val_glosado, 2),
@@ -728,10 +896,11 @@ class ExternalGlosasReportService:
                 if not has_con:
                     cod = r.get("codigo_glosa") or "N/A"
                     if cod not in con_map:
+                        mot_pref, _ = classify_motivo_general(cod)
                         con_map[cod] = {
                             "codigo_concepto": cod,
                             "nombre_concepto": r.get("concepto_glosa") or "",
-                            "clase_objecion": "Ninguno",
+                            "clase_objecion": classify_categoria_causal(mot_pref),
                             "cantidad_glosas": 0,
                             "_facs": set(),
                             "total_valor_glosado": 0.0,
@@ -827,17 +996,23 @@ class ExternalGlosasReportService:
             ]
 
         if has_con and breakdowns is not None:
-            top_conceptos = [
-                {
-                    "codigo_concepto": str(r.get("codigo_concepto") or "").strip(),
-                    "nombre_concepto": str(r.get("nombre_concepto") or "").strip(),
-                    "clase_objecion": str(r.get("clase_objecion") or "Ninguno").strip(),
-                    "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
-                    "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
-                    "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
-                }
-                for r in breakdowns["top_conceptos"]
-            ]
+            top_conceptos = []
+            for r in breakdowns["top_conceptos"]:
+                cod_c = str(r.get("codigo_concepto") or "").strip()
+                raw_cl = str(r.get("clase_objecion") or "").strip()
+                if not raw_cl or raw_cl.lower() == "ninguno":
+                    mot_pref, _ = classify_motivo_general(cod_c)
+                    raw_cl = classify_categoria_causal(mot_pref)
+                top_conceptos.append(
+                    {
+                        "codigo_concepto": cod_c,
+                        "nombre_concepto": str(r.get("nombre_concepto") or "").strip(),
+                        "clase_objecion": raw_cl,
+                        "cantidad_glosas": int(r.get("cantidad_glosas") or 0),
+                        "facturas_afectadas": int(r.get("facturas_afectadas") or 0),
+                        "total_valor_glosado": _to_float(r.get("total_valor_glosado")),
+                    }
+                )
         else:
             top_conceptos = [
                 {

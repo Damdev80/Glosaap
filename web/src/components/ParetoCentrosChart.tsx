@@ -29,6 +29,22 @@ export interface CentroParetoPoint {
   pct: number;
   cumulativePct: number;
   inPareto80: boolean;
+  isUnclassified: boolean;
+}
+
+function abbreviateCentroLabel(raw: string): string {
+  const upper = raw.toUpperCase().trim();
+  if (upper.includes("SIN CENTRO")) return "Sin clasificar";
+  const shortened = upper
+    .replace(/HOSPITALIZACION/g, "HOSP.")
+    .replace(/LABORATORIO/g, "LAB.")
+    .replace(/URGENCIA/g, "URG.")
+    .replace(/CONSULTA EXTERNA/g, "CONS. EXT.")
+    .replace(/IMAGENOLOGIA/g, "IMAGEN.")
+    .replace(/PROCEDIMIENTOS/g, "PROC.")
+    .replace(/TERAPIA/g, "TER.")
+    .replace(/PISO /g, "P.");
+  return shortened.length > 16 ? `${shortened.slice(0, 15)}…` : shortened;
 }
 
 interface ParetoCentrosChartProps {
@@ -53,16 +69,18 @@ export function buildParetoSeries(centros: ResumenCentroCosto[]): CentroParetoPo
     running += pct;
     const clampedCum = Math.min(Number(running.toFixed(1)), 100);
     const name = item.nombre_centro_costo || "SIN CENTRO";
+    const isUnclassified = name.toUpperCase().includes("SIN CENTRO");
     return {
       codigo: item.codigo_centro_costo,
       nombre: name,
-      shortName: name.length > 14 ? `${name.slice(0, 12)}..` : name,
+      shortName: abbreviateCentroLabel(name),
       valor: val,
       glosas: item.cantidad_glosas,
       facturas: item.facturas_afectadas,
       pct: Number(pct.toFixed(1)),
       cumulativePct: clampedCum,
       inPareto80: clampedCum - pct < 80,
+      isUnclassified,
     };
   });
 }
@@ -88,8 +106,9 @@ export function ParetoCentrosChart({
   const lineStroke = isDark ? "#e2e8f0" : "#0f172a";
 
   const getBarFill = (entry: CentroParetoPoint, isSelected: boolean) => {
-    if (isSelected) return "#0f6ea3";
-    if (entry.inPareto80) return "#188dcc";
+    if (isSelected) return entry.isUnclassified ? "#b45309" : "#2e3275";
+    if (entry.isUnclassified) return "#d97706";
+    if (entry.inPareto80) return isDark ? "#6366f1" : "#3b3f8c";
     return isDark ? "#334155" : "#cbd5e1";
   };
 
@@ -124,9 +143,25 @@ export function ParetoCentrosChart({
               </button>
             )}
           </div>
-          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-            Haz clic sobre una barra para filtrar la tabla.
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+            <span>Haz clic sobre una barra para filtrar la tabla.</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-[#3b3f8c] dark:bg-[#6366f1]" />
+              Top 80%
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-[#cbd5e1] dark:bg-[#334155]" />
+              Resto
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-sm bg-[#d97706]" />
+              Sin clasificar
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-0.5 w-3 bg-[var(--text-primary)]" />
+              Acumulado %
+            </span>
+          </div>
         </div>
 
         {/* Chart mode toggle */}
@@ -158,7 +193,7 @@ export function ParetoCentrosChart({
         </div>
       </div>
 
-      <div className="h-[250px] w-full">
+      <div className="h-[270px] w-full">
         {topSeries.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
             Sin centros de costo para visualizar
@@ -167,17 +202,22 @@ export function ParetoCentrosChart({
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={topSeries}
-              margin={{ top: 10, right: 16, left: 0, bottom: 4 }}
+              margin={{ top: 14, right: 16, left: 0, bottom: 18 }}
             >
               <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
               <XAxis
                 dataKey="shortName"
-                tick={{ fill: tickFill, fontSize: 11 }}
+                interval={0}
+                angle={-26}
+                textAnchor="end"
+                height={54}
+                tick={{ fill: tickFill, fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 yAxisId="left"
+                domain={[0, (dataMax: number) => Math.ceil(dataMax * 1.15)]}
                 tickFormatter={(v) => formatCopCompact(Number(v))}
                 tick={{ fill: tickFill, fontSize: 10 }}
                 axisLine={false}

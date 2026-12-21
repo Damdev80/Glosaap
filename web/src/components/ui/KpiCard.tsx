@@ -55,6 +55,7 @@ export function KpiCard({
   return (
     <div
       data-kpi-card
+      title={exactTooltip}
       className={`flex h-full flex-col justify-between rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4 ${className}`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -63,6 +64,7 @@ export function KpiCard({
         </span>
         {hasDelta && (
           <span
+            title="Comparación contra el periodo anterior"
             className={`inline-flex items-center gap-0.5 font-mono text-[11px] font-medium tabular-nums ${deltaColor}`}
           >
             {deltaUp ? (
@@ -74,6 +76,9 @@ export function KpiCard({
             )}
             {(deltaPct || 0) > 0 ? "+" : ""}
             {Number(deltaPct).toFixed(1)}%
+            <span className="ml-0.5 font-sans text-[10px] font-normal text-[var(--text-muted)]">
+              vs. ant.
+            </span>
           </span>
         )}
       </div>

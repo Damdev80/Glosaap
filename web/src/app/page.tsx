@@ -5,19 +5,26 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   Keyboard,
   Menu,
+  PanelLeft,
   RefreshCw,
   RotateCcw,
+  Search,
   X,
 } from "lucide-react";
 import type {
   AnalyticsOverviewResponse,
+  DevolucionesResponse,
   GlosasReportResponse,
   HealthStatus,
+  InventarioGestionResponse,
   NavSectionKey,
+  RecaudoReincidenciaResponse,
 } from "@/lib/types";
 import {
   WorkspaceSidebar,
@@ -30,6 +37,10 @@ import {
 import { CentrosCostoScreen } from "@/components/CentrosCostoScreen";
 import { PaginationFooter } from "@/components/PaginationFooter";
 import { AnalyticsSection } from "@/components/AnalyticsSection";
+import { DevolucionesView } from "@/components/DevolucionesView";
+import { GestionResultadosView } from "@/components/GestionResultadosView";
+import { RecaudoReincidenciaView } from "@/components/RecaudoReincidenciaView";
+import { EntityDropdown } from "@/components/ui/EntityDropdown";
 import { FilterBar, type SavedFilterView } from "@/components/ui/FilterBar";
 import {
   InsightBannerSkeleton,
@@ -63,10 +74,13 @@ const VIEW_TITLES: Record<SidebarActiveKey, string> = {
   servicios: "Por Servicio",
   diferencias: "Diferencias Mensuales",
   motivos: "Top Motivos Generales",
-  conceptos: "Top Conceptos de Objecion",
+  conceptos: "Top Conceptos de Objeción",
   facturadores: "Por Facturador",
+  devoluciones: "Devoluciones de Facturas",
+  inventario: "Inventario y Gestión (Aceptadas / Conciliación)",
+  recaudo: "Recaudo Efectivo, Reincidencia y Compromisos",
   trazabilidad: "Trazabilidad de Lotes",
-  telemetria: "Telemetria del Sistema",
+  telemetria: "Telemetría del Sistema",
 };
 
 const VALID_TABS: SidebarActiveKey[] = [
@@ -77,6 +91,9 @@ const VALID_TABS: SidebarActiveKey[] = [
   "motivos",
   "conceptos",
   "facturadores",
+  "devoluciones",
+  "inventario",
+  "recaudo",
   "trazabilidad",
   "telemetria",
 ];
@@ -100,7 +117,13 @@ function readInitialStateFromUrl(): {
   const tabValid = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "centros";
 
   const section: NavSectionKey =
-    tabValid === "trazabilidad" || tabValid === "telemetria" ? tabValid : "informe";
+    tabValid === "trazabilidad" ||
+    tabValid === "telemetria" ||
+    tabValid === "devoluciones" ||
+    tabValid === "inventario" ||
+    tabValid === "recaudo"
+      ? tabValid
+      : "informe";
   const tableTab: ReportTableTab =
     section === "informe" ? (tabValid as ReportTableTab) : "centros";
 
@@ -147,7 +170,23 @@ export default function HomePage() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsDays, setAnalyticsDays] = useState("30");
 
+  const [inventarioData, setInventarioData] =
+    useState<InventarioGestionResponse | null>(null);
+  const [inventarioLoading, setInventarioLoading] = useState(false);
+  const [inventarioError, setInventarioError] = useState<string | null>(null);
+
+  const [recaudoData, setRecaudoData] =
+    useState<RecaudoReincidenciaResponse | null>(null);
+  const [recaudoLoading, setRecaudoLoading] = useState(false);
+  const [recaudoError, setRecaudoError] = useState<string | null>(null);
+
+  const [devolucionesData, setDevolucionesData] =
+    useState<DevolucionesResponse | null>(null);
+  const [devolucionesLoading, setDevolucionesLoading] = useState(false);
+  const [devolucionesError, setDevolucionesError] = useState<string | null>(null);
+
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string | null>(null);
   const [hydratedUrl, setHydratedUrl] = useState(false);
 
@@ -291,14 +330,139 @@ export default function HomePage() {
   }, [activeSection, hydratedUrl, localFilters, query, tableTab]);
 
   useEffect(() => {
+    if (!hydratedUrl) return;
     if (activeSection === "trazabilidad" || activeSection === "telemetria") {
       void fetchAnalytics(analyticsDays);
     }
-  }, [activeSection, analyticsDays, fetchAnalytics]);
+  }, [activeSection, analyticsDays, fetchAnalytics, hydratedUrl]);
+
+  const fetchInventarioGestion = useCallback(async (targetQuery: ReportQueryState) => {
+    setInventarioLoading(true);
+    setInventarioError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("periodicity", targetQuery.periodicity);
+      params.set("mode", targetQuery.mode);
+      params.set("group_by_entity", targetQuery.group_by_entity);
+      params.set("entidad_filter", targetQuery.entidad_filter || "TODAS");
+      if (targetQuery.fecha_desde && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_desde", targetQuery.fecha_desde);
+      }
+      if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_hasta", targetQuery.fecha_hasta);
+      }
+      const resp = await fetch(`/api/v1/glosas/inventario-gestion?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!resp.ok) {
+        throw new Error(`Error HTTP ${resp.status}`);
+      }
+      const json = (await resp.json()) as InventarioGestionResponse;
+      if (json.connected === false && json.error) {
+        throw new Error(json.error);
+      }
+      setInventarioData(json);
+    } catch (err) {
+      setInventarioError(err instanceof Error ? err.message : "Error cargando inventario");
+    } finally {
+      setInventarioLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedUrl) return;
+    if (activeSection === "inventario") {
+      void fetchInventarioGestion(query);
+    }
+  }, [activeSection, fetchInventarioGestion, hydratedUrl, query]);
+
+  const fetchRecaudoReincidencia = useCallback(async (targetQuery: ReportQueryState) => {
+    setRecaudoLoading(true);
+    setRecaudoError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("periodicity", targetQuery.periodicity);
+      params.set("mode", targetQuery.mode);
+      params.set("group_by_entity", targetQuery.group_by_entity);
+      params.set("entidad_filter", targetQuery.entidad_filter || "TODAS");
+      if (targetQuery.fecha_desde && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_desde", targetQuery.fecha_desde);
+      }
+      if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_hasta", targetQuery.fecha_hasta);
+      }
+      const resp = await fetch(`/api/v1/glosas/recaudo-reincidencia?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!resp.ok) {
+        throw new Error(`Error HTTP ${resp.status}`);
+      }
+      const json = (await resp.json()) as RecaudoReincidenciaResponse;
+      if (json.connected === false && json.error) {
+        throw new Error(json.error);
+      }
+      setRecaudoData(json);
+    } catch (err) {
+      setRecaudoError(err instanceof Error ? err.message : "Error cargando recaudo");
+    } finally {
+      setRecaudoLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedUrl) return;
+    if (activeSection === "recaudo") {
+      void fetchRecaudoReincidencia(query);
+    }
+  }, [activeSection, fetchRecaudoReincidencia, hydratedUrl, query]);
+
+  const fetchDevoluciones = useCallback(async (targetQuery: ReportQueryState) => {
+    setDevolucionesLoading(true);
+    setDevolucionesError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("periodicity", targetQuery.periodicity);
+      params.set("mode", targetQuery.mode);
+      params.set("group_by_entity", targetQuery.group_by_entity);
+      params.set("entidad_filter", targetQuery.entidad_filter || "TODAS");
+      if (targetQuery.fecha_desde && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_desde", targetQuery.fecha_desde);
+      }
+      if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
+        params.set("fecha_hasta", targetQuery.fecha_hasta);
+      }
+      const resp = await fetch(`/api/v1/glosas/devoluciones?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!resp.ok) {
+        throw new Error(`Error HTTP ${resp.status}`);
+      }
+      const json = (await resp.json()) as DevolucionesResponse;
+      if (json.connected === false && json.error) {
+        throw new Error(json.error);
+      }
+      setDevolucionesData(json);
+    } catch (err) {
+      setDevolucionesError(err instanceof Error ? err.message : "Error cargando devoluciones");
+    } finally {
+      setDevolucionesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedUrl) return;
+    if (activeSection === "devoluciones") {
+      void fetchDevoluciones(query);
+    }
+  }, [activeSection, fetchDevoluciones, hydratedUrl, query]);
 
   // Global keyboard shortcuts (Ctrl+K, Alt+1..7, Alt+R, ?)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setExportMenuOpen(false);
+        setShortcutsOpen(false);
+      }
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -306,14 +470,18 @@ export default function HomePage() {
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT");
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (!inInput && e.key === "/")) {
         e.preventDefault();
         searchInputRef.current?.focus();
         return;
       }
 
-      if (e.altKey && e.key >= "1" && e.key <= "7") {
+      if (e.altKey && e.key >= "1" && e.key <= "8") {
         e.preventDefault();
+        if (e.key === "8") {
+          setActiveSection("devoluciones");
+          return;
+        }
         const tabOrder: ReportTableTab[] = [
           "centros",
           "detalle",
@@ -400,7 +568,11 @@ export default function HomePage() {
   };
 
   const activeKey: SidebarActiveKey =
-    activeSection === "trazabilidad" || activeSection === "telemetria"
+    activeSection === "trazabilidad" ||
+    activeSection === "telemetria" ||
+    activeSection === "devoluciones" ||
+    activeSection === "inventario" ||
+    activeSection === "recaudo"
       ? activeSection
       : tableTab;
 
@@ -420,7 +592,13 @@ export default function HomePage() {
         onToggleCollapse={() => setSidebarCollapsed((p) => !p)}
         onCloseMobile={() => setMobileOpen(false)}
         onSelectItem={(key) => {
-          if (key === "trazabilidad" || key === "telemetria") {
+          if (
+            key === "trazabilidad" ||
+            key === "telemetria" ||
+            key === "devoluciones" ||
+            key === "inventario" ||
+            key === "recaudo"
+          ) {
             setActiveSection(key);
           } else {
             setActiveSection("informe");
@@ -446,58 +624,102 @@ export default function HomePage() {
 
       {/* Workspace Main Area */}
       <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-        {/* Single-line Context Header */}
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface-1)] px-5 py-2.5 lg:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        {/* Minimalist Executive Topbar (~52px) */}
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 lg:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              aria-label="Abrir navegacion"
-              className="focus-ring-clinical flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] lg:hidden"
+              aria-label="Abrir navegación"
+              className="focus-ring-clinical flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[var(--text-primary)] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-                  {VIEW_TITLES[activeKey]}
-                </h1>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((p) => !p)}
+              title={sidebarCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
+              aria-label="Alternar barra lateral"
+              className="focus-ring-clinical hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] lg:flex"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
 
-                {report && activeSection === "informe" && (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {report.meta.fecha_desde} .. {report.meta.fecha_hasta} ·{" "}
-                    {report.meta.database_name}
-                  </span>
-                )}
-
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      health?.sql.ok && !report?.meta.is_preview_data
-                        ? "bg-emerald-500"
-                        : "bg-amber-500"
-                    }`}
-                  />
-                  {health?.sql.ok && !report?.meta.is_preview_data
-                    ? "En linea"
-                    : "Previsualizacion"}
-                </span>
-              </div>
-            </div>
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection("informe");
+                  setTableTab("centros");
+                }}
+                className="font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                Inicio
+              </button>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+              <span className="truncate font-semibold text-[var(--text-primary)]">
+                {VIEW_TITLES[activeKey]}
+              </span>
+            </nav>
           </div>
 
-          {/* Grouped Actions */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Right Global Controls */}
+          <div className="flex items-center gap-2">
+            {/* Global Search */}
+            <div className="relative hidden w-56 md:block xl:w-64">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={localFilters.search}
+                onChange={(e) => {
+                  if (activeSection !== "informe") setActiveSection("informe");
+                  handleLocalFiltersChange({ search: e.target.value });
+                }}
+                placeholder="Buscar factura, centro, motivo..."
+                aria-label="Búsqueda global"
+                className="focus-ring-clinical h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] pl-8 pr-12 text-xs text-[var(--text-primary)] transition-colors focus:border-[var(--accent-primary)] focus:bg-[var(--bg-surface-elevated)]"
+              />
+              {localFilters.search ? (
+                <button
+                  type="button"
+                  onClick={() => handleLocalFiltersChange({ search: "" })}
+                  aria-label="Limpiar búsqueda"
+                  className="focus-ring-clinical absolute right-2 top-2 rounded-full p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <span className="pointer-events-none absolute right-2 top-1.5 rounded border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  Ctrl K
+                </span>
+              )}
+            </div>
+
+            {/* Searchable EPS / NIT Dropdown */}
+            {(report?.entidades_catalogo_nit?.length ?? 0) > 0 && (
+              <EntityDropdown
+                entidades={report?.entidades_catalogo_nit || []}
+                value={query.entidad_filter || "TODAS"}
+                onChange={(filterKey) => {
+                  if (activeSection !== "informe") setActiveSection("informe");
+                  handleQueryChange({ entidad_filter: filterKey });
+                }}
+              />
+            )}
+
             <button
               type="button"
               onClick={() => setShortcutsOpen((p) => !p)}
               title="Atajos de teclado (?)"
               aria-label="Mostrar atajos de teclado"
-              className="focus-ring-clinical inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              className="focus-ring-clinical inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Atajos</span>
             </button>
 
             <button
@@ -505,44 +727,79 @@ export default function HomePage() {
               onClick={() => {
                 if (activeSection === "informe") {
                   void fetchReport(query, localFilters, page, pageSize);
+                } else if (activeSection === "devoluciones") {
+                  void fetchDevoluciones(query);
+                } else if (activeSection === "inventario") {
+                  void fetchInventarioGestion(query);
+                } else if (activeSection === "recaudo") {
+                  void fetchRecaudoReincidencia(query);
                 } else {
                   void fetchAnalytics(analyticsDays);
                 }
               }}
-              title="Actualizar (Alt+R)"
-              className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              title="Actualizar datos (Alt+R)"
+              aria-label="Actualizar datos"
+              className="focus-ring-clinical inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent-primary)]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
                   (activeSection === "informe" ? reportLoading : analyticsLoading)
                     ? "animate-spin text-[var(--accent-primary)]"
-                    : "text-[var(--text-muted)]"
+                    : ""
                 }`}
                 aria-hidden="true"
               />
-              <span>Actualizar</span>
             </button>
 
             {activeSection === "informe" && (
-              <>
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => handleExport("pdf")}
-                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                  onClick={() => setExportMenuOpen((p) => !p)}
+                  aria-expanded={exportMenuOpen}
+                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
                 >
-                  <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-                  <span>PDF</span>
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Exportar</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-90" aria-hidden="true" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleExport("excel")}
-                  className="focus-ring-clinical inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#188DCC] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1375AC]"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Exportar Excel</span>
-                </button>
-              </>
+                <AnimatePresence>
+                  {exportMenuOpen && (
+                    <motion.div
+                      initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                      transition={TRANSITION_FAST}
+                      style={{ boxShadow: "var(--shadow-popover)" }}
+                      className="absolute right-0 top-10 z-40 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-1.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          handleExport("excel");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        <span>Excel completo (.xlsx)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          handleExport("pdf");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                        <span>Resumen ejecutivo (PDF)</span>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             )}
           </div>
         </header>
@@ -649,6 +906,33 @@ export default function HomePage() {
               />
             )}
           </>
+        ) : activeSection === "devoluciones" ? (
+          <div className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
+            <DevolucionesView
+              data={devolucionesData}
+              loading={devolucionesLoading}
+              error={devolucionesError}
+              onRetry={() => void fetchDevoluciones(query)}
+            />
+          </div>
+        ) : activeSection === "inventario" ? (
+          <div className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
+            <GestionResultadosView
+              data={inventarioData}
+              loading={inventarioLoading}
+              error={inventarioError}
+              onRetry={() => void fetchInventarioGestion(query)}
+            />
+          </div>
+        ) : activeSection === "recaudo" ? (
+          <div className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
+            <RecaudoReincidenciaView
+              data={recaudoData}
+              loading={recaudoLoading}
+              error={recaudoError}
+              onRetry={() => void fetchRecaudoReincidencia(query)}
+            />
+          </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col p-5 lg:p-6">
             <AnalyticsSection

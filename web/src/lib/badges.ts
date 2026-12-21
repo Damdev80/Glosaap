@@ -14,6 +14,7 @@ export const MOTIVO_HEX: Record<string, string> = {
   CO: "#6D28D9",
   CL: "#BE185D",
   FA: "#DC2626",
+  DE: "#E11D48",
   OT: "#475569",
 };
 
@@ -74,43 +75,43 @@ export function getEstadoColors(estado: string): BadgeStylePair {
   const norm = String(estado || "").toLowerCase();
   if (norm.includes("confirm") || norm.includes("acept") || norm.includes("cerrad")) {
     return {
-      idle: "border-[var(--sev-low-border)] bg-[var(--sev-low-bg)] text-[var(--sev-low-fg)]",
-      active: "border-[#059669] bg-[#059669] text-white",
+      idle: "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/60 dark:text-emerald-300",
+      active: "bg-[#059669] text-white",
       dot: "bg-[#059669]",
     };
   }
   if (norm.includes("pend") || norm.includes("radic") || norm.includes("abiert")) {
     return {
-      idle: "border-[var(--sev-high-border)] bg-[var(--sev-high-bg)] text-[var(--sev-high-fg)]",
-      active: "border-[#D97706] bg-[#D97706] text-white",
+      idle: "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/60 dark:text-amber-300",
+      active: "bg-[#D97706] text-white",
       dot: "bg-[#D97706]",
     };
   }
   if (norm.includes("resp") || norm.includes("proc") || norm.includes("audit")) {
     return {
-      idle: "border-[var(--sev-medium-border)] bg-[var(--sev-medium-bg)] text-[var(--sev-medium-fg)]",
-      active: "border-[#188DCC] bg-[#188DCC] text-white",
-      dot: "bg-[#188DCC]",
+      idle: "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-300",
+      active: "bg-[#2563EB] text-white",
+      dot: "bg-[#2563EB]",
     };
   }
   if (norm.includes("anul") || norm.includes("rechaz") || norm.includes("devol")) {
     return {
-      idle: "border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] text-[var(--sev-critical-fg)]",
-      active: "border-[#DC2626] bg-[#DC2626] text-white",
+      idle: "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/60 dark:text-rose-300",
+      active: "bg-[#DC2626] text-white",
       dot: "bg-[#DC2626]",
     };
   }
   if (norm.includes("concil") || norm.includes("subsan")) {
     return {
-      idle: "border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-950/50 dark:text-violet-300",
-      active: "border-[#6D28D9] bg-[#6D28D9] text-white",
-      dot: "bg-[#6D28D9]",
+      idle: "bg-[#F3E8FF]/85 text-[#7C3AED] dark:bg-violet-950/60 dark:text-violet-300",
+      active: "bg-[#7C3AED] text-white",
+      dot: "bg-[#7C3AED]",
     };
   }
   return {
-    idle: "border-teal-400 bg-teal-50 text-teal-800 dark:border-teal-500/50 dark:bg-teal-950/50 dark:text-teal-300",
-    active: "border-[#0F766E] bg-[#0F766E] text-white",
-    dot: "bg-[#0F766E]",
+    idle: "bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-300",
+    active: "bg-[#2563EB] text-white",
+    dot: "bg-[#2563EB]",
   };
 }
 
@@ -162,6 +163,12 @@ export function getMotivoColors(codigo: string): BadgeStylePair {
         idle: "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]",
         active: "border-[#188DCC] bg-[#188DCC] text-white",
         dot: "bg-[#188DCC]",
+      };
+    case "DE":
+      return {
+        idle: "border-rose-500/70 bg-rose-50 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300",
+        active: "border-[#E11D48] bg-[#E11D48] text-white",
+        dot: "bg-[#E11D48]",
       };
     case "TA":
       return {
