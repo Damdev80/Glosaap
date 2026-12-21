@@ -22,6 +22,7 @@ class ExternalGlosasReportService(_ReportBuilder):
     ):
         self.schema = schema or ExternalTableSchema()
         self.custom_query_fn = custom_query_fn
+        self.source_version = object()
 
     def set_query_provider(
         self,
@@ -29,6 +30,7 @@ class ExternalGlosasReportService(_ReportBuilder):
     ) -> None:
         """Registra una función proveedora de registros SQL/API (desde, hasta, entidad)."""
         self.custom_query_fn = query_fn
+        self.source_version = object()
 
     def fetch_report(
         self,

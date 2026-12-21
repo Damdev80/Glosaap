@@ -52,6 +52,7 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
         self._explicit_username = username
         self._explicit_password = password
         self.timeout = int(timeout)
+        self.source_version = object()
 
     def _get_cred_manager(self) -> CredentialManager | None:
         """Obtiene el CredentialManager de forma perezosa (evita I/O al importar)."""
@@ -136,6 +137,7 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
             self._explicit_database = db
             self._explicit_username = usr
             self._explicit_password = pwd
+            self.source_version = object()
         return ok
 
     @staticmethod

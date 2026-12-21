@@ -33,11 +33,13 @@ class _QueryBuilders:
             nit_val = entidad_clean[4:].strip()
             return f"  AND {_SQL_NIT_EXPR} = ?\n", [nit_val]
         mode = "plan" if str(group_by_entity or "").strip().lower() == "plan" else "entidad"
+        escaped = entidad_clean.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_").replace("[", r"\[")
+        like_val = f"%{escaped}%"
+        like = r"LIKE ? ESCAPE '\'"
         if mode == "plan":
-            return f"  AND {_SQL_PLAN_EXPR} LIKE ?\n", [f"%{entidad_clean}%"]
-        like_val = f"%{entidad_clean}%"
+            return f"  AND {_SQL_PLAN_EXPR} {like}\n", [like_val]
         return (
-            f"  AND ({_SQL_NIT_EXPR} LIKE ? OR {_SQL_ENTIDAD_NOMBRE_EXPR} LIKE ? OR {_SQL_PLAN_EXPR} LIKE ?)\n",
+            f"  AND ({_SQL_NIT_EXPR} {like} OR {_SQL_ENTIDAD_NOMBRE_EXPR} {like} OR {_SQL_PLAN_EXPR} {like})\n",
             [like_val, like_val, like_val],
         )
 

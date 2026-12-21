@@ -40,9 +40,12 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
 
     # Encabezado institucional
     ws_res.merge_cells("A1:H1")
-    ws_res["A1"] = "CLINICA LA CONCEPCION - INFORME DE GLOSAS (BD EXTERNA)"
+    ws_res["A1"] = (
+        "DATOS DE PREVISUALIZACIÓN — NO OFICIALES"
+        if report.is_preview_data else "CLINICA LA CONCEPCION - INFORME DE GLOSAS (BD EXTERNA)"
+    )
     ws_res["A1"].font = title_font
-    ws_res["A1"].fill = navy_fill
+    ws_res["A1"].fill = PatternFill("solid", fgColor="B91C1C") if report.is_preview_data else navy_fill
     ws_res["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws_res.row_dimensions[1].height = 28
 
@@ -54,7 +57,7 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
     meta_rows = [
         ("Periodicidad del Corte:", report.period_label, "Fecha de Generacion:", report.generated_at),
         ("Rango Evaluado:", f"{report.fecha_desde} al {report.fecha_hasta}", "Origen de Datos:", f"{report.database_name}.{report.table_name}"),
-        ("Modo de Datos:", "Previsualizacion (pendiente tabla final)" if report.is_preview_data else "Base de Datos Externa", "Agrupacion:", grouping_label),
+        ("Modo de Datos:", "Previsualización" if report.is_preview_data else "Base de Datos Externa", "Agrupacion:", grouping_label),
     ]
     for r_idx, (l1, v1, l2, v2) in enumerate(meta_rows, start=2):
         ws_res.cell(r_idx, 1, l1).font = bold_font
