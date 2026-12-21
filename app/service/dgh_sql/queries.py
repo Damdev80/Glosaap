@@ -428,11 +428,13 @@ def _build_recaudo_entidad_sql(ent_clause: str) -> str:
                 SUM(ISNULL(cuo.Abonos, 0))             AS AbonosTotales,
                 SUM(ISNULL(recp.RecaudoPeriodo, 0))    AS RecaudoCajaPeriodo,
                 SUM(ISNULL(tra.TrasladosCert, 0) + ISNULL(cuo.Traslados, 0)) AS TrasladosPagos,
-                SUM(ISNULL(cuo.NotasCredito, 0))       AS NotasCredito
+                SUM(ISNULL(cuo.NotasCredito, 0))       AS NotasCredito,
+                SUM(ISNULL(obj.ValorDevuelto, 0))      AS ValorDevuelto
             FROM (
                 SELECT
                     rec.CRNCXC,
-                    SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorGlosado
+                    SUM(CASE WHEN {_SQL_ES_GLOSA} THEN det.CROVALOBJ ELSE 0 END) AS ValorGlosado,
+                    SUM(CASE WHEN {_SQL_ES_DEVOLUCION} THEN det.CROVALOBJ ELSE 0 END) AS ValorDevuelto
                 FROM CRNRECOBJC rec WITH (NOLOCK)
                 INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
                 INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
@@ -556,6 +558,7 @@ def _build_reincidencia_sql(ent_clause: str) -> str:
             WHERE rec.CROESTADO = 1
               AND rec.CROFECOBJ >= ?
               AND rec.CROFECOBJ < ?
+              AND {_SQL_ES_GLOSA}
               {ent_clause}
             GROUP BY
                 COALESCE(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C'),

@@ -53,7 +53,7 @@ def records(rows: list[Any], col_idx: dict[str, int]) -> list[dict[str, Any]]:
                 "CodigoCentroCosto": _clean_text(row[col_idx["CodigoCentroCosto"]]) if "CodigoCentroCosto" in col_idx else "",
                 "NombreCentroCosto": _clean_text(row[col_idx["NombreCentroCosto"]]),
                 "EstadoGlosa": _clean_text(row[col_idx["EstadoGlosa"]]) or "CONFIRMADA",
-                "TipoObjecion": _clean_text(row[col_idx["TipoObjecion"]]) if "TipoObjecion" in col_idx else "Glosa",
+                "TipoObjecion": _clean_text(row[col_idx["TipoObjecion"]]) if "TipoObjecion" in col_idx else "",
                 "EstadoObjecionCXC": _clean_text(row[col_idx["EstadoObjecionCXC"]]) if "EstadoObjecionCXC" in col_idx else "Glosa Inicial",
             }
         )
@@ -272,6 +272,7 @@ def recaudo_entidad(rows: list[Any]) -> list[dict[str, Any]]:
                 "facturas": int(r[2] or 0),
                 "valor_facturado": v_fac,
                 "valor_glosado": float(r[4] or 0),
+                "valor_devuelto": float(r[10] or 0),
                 "saldo_actual": float(r[5] or 0),
                 "abonos_totales": v_abono,
                 "recaudo_caja_periodo": float(r[7] or 0),

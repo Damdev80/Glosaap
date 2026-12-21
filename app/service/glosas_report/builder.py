@@ -8,7 +8,12 @@ from typing import Any
 
 from app.core.date_utils import parse_email_date
 
-from .classification import classify_categoria_causal, classify_motivo_general, classify_tipo_servicio_fallback
+from .classification import (
+    classify_categoria_causal,
+    classify_motivo_general,
+    classify_tipo_servicio_fallback,
+    es_devolucion,
+)
 from .model import MOTIVO_GENERAL_MAP, ExternalGlosasReportData, ExternalTableSchema, PeriodRangeCalculator
 
 # ==================== UTILIDADES DE CONVERSIÓN ====================
@@ -107,6 +112,7 @@ class _ReportBuilder:
         filter_entidad = entidad_clean not in ("", "TODAS", "TODOS", "ALL", "NONE")
 
         normalized: list[dict[str, Any]] = []
+        nit_catalog_map: dict[str, dict[str, Any]] = {}
         cantidad_devoluciones = 0
         valor_devoluciones = 0.0
         for idx, row in enumerate(records or [], start=1):
@@ -137,16 +143,27 @@ class _ReportBuilder:
                     ):
                         continue
 
+            # El selector por NIT incluye también EPS que solo tienen devoluciones.
+            cat_key = f"NIT:{nit_val}" if nit_val else f"NOM:{entidad_val}"
+            if cat_key not in nit_catalog_map:
+                nit_catalog_map[cat_key] = {
+                    "nit": nit_val,
+                    "entidad": entidad_val,
+                    "filter_key": cat_key if nit_val else entidad_val,
+                    "cantidad_glosas": 0,
+                }
+
             val_glosado = round(_to_float(self.schema.resolve_value(row, "valor_glosado", 0.0)), 2)
             codigo_glosa_val = str(self.schema.resolve_value(row, "codigo_glosa", "")).strip()
-            motivo_gen_cod, _ = classify_motivo_general(row.get("MotivoGeneralCodigo") or codigo_glosa_val)
-            # El tipo de DGH prevalece. Solo los proveedores sin tipo usan el motivo como respaldo.
-            tipo_objecion = str(row.get("TipoObjecion") or row.get("tipo_objecion") or "").strip()
-            if tipo_objecion.casefold() == "devolucion" or (not tipo_objecion and motivo_gen_cod == "DE"):
+            motivo_gen_cod, _ = classify_motivo_general(
+                row.get("MotivoGeneralCodigo") or row.get("motivo_general_codigo") or codigo_glosa_val
+            )
+            if es_devolucion(row, motivo_gen_cod):
                 cantidad_devoluciones += 1
                 valor_devoluciones += val_glosado
                 continue
 
+            nit_catalog_map[cat_key]["cantidad_glosas"] += 1
             val_facturado = _to_float(self.schema.resolve_value(row, "valor_facturado", 0.0))
             estado_val = str(self.schema.resolve_value(row, "estado_glosa", "PENDIENTE")).strip().upper() or "PENDIENTE"
             srv_nombre = str(self.schema.resolve_value(row, "servicio_glosado", "")).strip()
@@ -291,20 +308,6 @@ class _ReportBuilder:
             )
         resumen_por_entidad.sort(key=lambda x: x["cantidad_glosas"], reverse=True)
 
-        # Catálogo siempre agrupado por NIT para el selector desplegable de entidades
-        nit_catalog_map: dict[str, dict[str, Any]] = {}
-        for r in normalized:
-            nit = r["nit_entidad"]
-            ent_name = r["entidad_eps"] or "SIN ENTIDAD"
-            cat_key = f"NIT:{nit}" if nit else f"NOM:{ent_name}"
-            if cat_key not in nit_catalog_map:
-                nit_catalog_map[cat_key] = {
-                    "nit": nit,
-                    "entidad": ent_name,
-                    "filter_key": f"NIT:{nit}" if nit else ent_name,
-                    "cantidad_glosas": 0,
-                }
-            nit_catalog_map[cat_key]["cantidad_glosas"] += 1
         entidades_catalogo_nit = sorted(
             nit_catalog_map.values(),
             key=lambda x: x["cantidad_glosas"],
