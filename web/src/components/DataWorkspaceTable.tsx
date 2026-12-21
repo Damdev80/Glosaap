@@ -1,8 +1,7 @@
 "use client";
 
 import React from "react";
-import type { GlosasReportResponse } from "@/lib/types";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
+import type { GlosasReportResponse, LocalTableFilters } from "@/lib/types";
 import {
   DetalleSelectionBar,
   DetalleTable,

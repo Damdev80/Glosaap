@@ -76,17 +76,17 @@ export function AppTopBar({
           aria-label="Abrir navegación"
           className="focus-ring-clinical flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[var(--text-primary)] lg:hidden"
         >
-          <Menu className="h-4 w-4" />
+          <Menu className="h-4 w-4" aria-hidden="true" />
         </button>
 
         <button
           type="button"
           onClick={onToggleSidebar}
           title={sidebarCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
-          aria-label="Alternar barra lateral"
+          aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
           className="focus-ring-clinical hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] lg:flex"
         >
-          <PanelLeft className="h-4 w-4" />
+          <PanelLeft className="h-4 w-4" aria-hidden="true" />
         </button>
 
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs">
@@ -128,7 +128,7 @@ export function AppTopBar({
               aria-label="Limpiar búsqueda"
               className="focus-ring-clinical absolute right-2 top-2 rounded-full p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           ) : (
             <span className="pointer-events-none absolute right-2 top-1.5 rounded border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">

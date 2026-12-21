@@ -13,6 +13,7 @@ import {
 import type { DevolucionesResponse } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt } from "@/lib/format";
 import { DataBarCell } from "@/components/ui/DataBarCell";
+import { SemaforoBadge } from "@/components/ui/SemaforoBadge";
 
 interface DevolucionesViewProps {
   data: DevolucionesResponse | null;
@@ -20,21 +21,6 @@ interface DevolucionesViewProps {
   error: string | null;
   onRetry: () => void;
 }
-
-const SEMAFORO_BADGE: Record<string, { label: string; cls: string }> = {
-  VENCIDA: {
-    label: "Vencida",
-    cls: "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/50 dark:text-rose-300",
-  },
-  PROXIMA_A_VENCER: {
-    label: "Por vencer",
-    cls: "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300",
-  },
-  AL_DIA: {
-    label: "Al día",
-    cls: "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/50 dark:text-emerald-300",
-  },
-};
 
 export function DevolucionesView({
   data,
@@ -371,66 +357,60 @@ export function DevolucionesView({
                   </td>
                 </tr>
               ) : (
-                filteredDetalle.map((item, idx) => {
-                  const badge =
-                    SEMAFORO_BADGE[item.semaforo_termino || "AL_DIA"] ||
-                    SEMAFORO_BADGE.AL_DIA;
-                  return (
-                    <tr
-                      key={`${item.id_glosa}-${item.numero_factura}-${idx}`}
-                      className="h-[44px] border-l-[3px] border-l-[#D97706] hover:bg-[var(--bg-surface-1)]/60"
+                filteredDetalle.map((item, idx) => (
+                  <tr
+                    key={`${item.id_glosa}-${item.numero_factura}-${idx}`}
+                    className="h-[44px] border-l-[3px] border-l-[#D97706] hover:bg-[var(--bg-surface-1)]/60"
+                  >
+                    <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
+                      {item.id_glosa}
+                    </td>
+                    <td className="px-3 py-2 font-mono font-semibold text-[var(--accent-primary)]">
+                      {item.numero_factura}
+                    </td>
+                    <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
+                      {item.fecha_glosa}
+                    </td>
+                    <td className="px-3 py-2">
+                      <SemaforoBadge
+                        value={item.semaforo_termino}
+                        dias={item.dias_habiles_restantes ?? 0}
+                        title={`Vence: ${item.fecha_vencimiento || "-"}`}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {item.entidad_eps}
+                      </div>
+                      <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                        NIT {item.nit_entidad || "S/N"}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="mr-1.5 rounded bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300">
+                        {item.codigo_glosa}
+                      </span>
+                      <span
+                        title={item.concepto_glosa}
+                        className="inline-block max-w-[260px] truncate align-middle text-[var(--text-secondary)]"
+                      >
+                        {item.concepto_glosa}
+                      </span>
+                    </td>
+                    <td
+                      title={formatCop(item.valor_facturado)}
+                      className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]"
                     >
-                      <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
-                        {item.id_glosa}
-                      </td>
-                      <td className="px-3 py-2 font-mono font-semibold text-[var(--accent-primary)]">
-                        {item.numero_factura}
-                      </td>
-                      <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
-                        {item.fecha_glosa}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span
-                          title={`Vence: ${item.fecha_vencimiento || "-"}`}
-                          className={`inline-flex items-center rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}
-                        >
-                          {badge.label} ({item.dias_habiles_restantes ?? 0}d)
-                        </span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-[var(--text-primary)]">
-                          {item.entidad_eps}
-                        </div>
-                        <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                          NIT {item.nit_entidad || "S/N"}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className="mr-1.5 rounded bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300">
-                          {item.codigo_glosa}
-                        </span>
-                        <span
-                          title={item.concepto_glosa}
-                          className="inline-block max-w-[260px] truncate align-middle text-[var(--text-secondary)]"
-                        >
-                          {item.concepto_glosa}
-                        </span>
-                      </td>
-                      <td
-                        title={formatCop(item.valor_facturado)}
-                        className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]"
-                      >
-                        {formatCopCompact(item.valor_facturado)}
-                      </td>
-                      <td
-                        title={formatCop(item.valor_devuelto)}
-                        className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
-                      >
-                        {formatCopCompact(item.valor_devuelto)}
-                      </td>
-                    </tr>
-                  );
-                })
+                      {formatCopCompact(item.valor_facturado)}
+                    </td>
+                    <td
+                      title={formatCop(item.valor_devuelto)}
+                      className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+                    >
+                      {formatCopCompact(item.valor_devuelto)}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>

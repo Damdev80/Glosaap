@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { GlosasReportResponse } from "@/lib/types";
+import type { GlosasReportResponse, LocalTableFilters } from "@/lib/types";
 import { fetchJson, isAbortError } from "@/lib/api";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { beginRequest, describeError } from "@/hooks/requestUtils";
 
 const SEARCH_DEBOUNCE_MS = 300;

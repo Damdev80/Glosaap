@@ -23,8 +23,11 @@ import {
   Table2,
   TrendingDown,
 } from "lucide-react";
-import type { GlosasReportResponse, ResumenCentroCosto } from "@/lib/types";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
+import type {
+  GlosasReportResponse,
+  LocalTableFilters,
+  ResumenCentroCosto,
+} from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { getSeverityFromShare } from "@/lib/badges";
 import { MOTION_TOKENS } from "@/lib/motion";
