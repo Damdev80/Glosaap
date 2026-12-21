@@ -71,9 +71,15 @@ export function ConceptosTable({ state, onClearTableFilters, onResetFilters }: C
     conceptosFiltered,
     conceptosFiltersActive,
   } = state;
-  const clearFilters = conceptoClase !== "TODOS" || conceptoMotivo !== "TODOS"
-    ? () => { setConceptoClase("TODOS"); setConceptoMotivo("TODOS"); }
-    : onClearTableFilters;
+  const hasLocalFilters = conceptoClase !== "TODOS" || conceptoMotivo !== "TODOS";
+  const clearFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          setConceptoClase("TODOS");
+          setConceptoMotivo("TODOS");
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div>

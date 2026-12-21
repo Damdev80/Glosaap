@@ -27,6 +27,15 @@ const columns: TableColumn<ResumenServicio>[] = [
 
 // State lives in the container (via this hook) so it survives tab switches.
 export function useServiciosState(report: GlosasReportResponse, filters: LocalTableFilters) {
+  const keyByRow = useMemo(
+    () =>
+      new Map<ResumenServicio, string>(
+        report.resumen_por_servicio.map((row, idx) => [row, String(idx)])
+      ),
+    [report.resumen_por_servicio]
+  );
+  const rowKey = (row: ResumenServicio): string => keyByRow.get(row) ?? "";
+
   const [servicioTipo, setServicioTipo] = useState("TODOS");
   const [servicioSoloCum, setServicioSoloCum] = useState(false);
 
@@ -65,6 +74,7 @@ export function useServiciosState(report: GlosasReportResponse, filters: LocalTa
     servicioSoloCum,
     setServicioSoloCum,
     table,
+    rowKey,
     serviciosFiltered: table.rows,
     serviciosFiltersActive,
   };
@@ -83,12 +93,19 @@ export function ServiciosTable({ state, onClearTableFilters, onResetFilters }: S
     servicioSoloCum,
     setServicioSoloCum,
     table,
+    rowKey,
     serviciosFiltered,
     serviciosFiltersActive,
   } = state;
-  const clearFilters = servicioTipo !== "TODOS" || servicioSoloCum
-    ? () => { setServicioTipo("TODOS"); setServicioSoloCum(false); }
-    : onClearTableFilters;
+  const hasLocalFilters = servicioTipo !== "TODOS" || servicioSoloCum;
+  const clearFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          setServicioTipo("TODOS");
+          setServicioSoloCum(false);
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div>
@@ -156,9 +173,9 @@ export function ServiciosTable({ state, onClearTableFilters, onResetFilters }: S
           </tfoot>
         }
       >
-        {(row, idx) => (
+        {(row) => (
           <tr
-            key={`${row.codigo_servicio}-${row.servicio_glosado}-${idx}`}
+            key={rowKey(row)}
             className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
           >
             <td className="px-4 py-2.5 font-mono text-[var(--text-muted)]">

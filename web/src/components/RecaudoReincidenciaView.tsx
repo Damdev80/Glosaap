@@ -1,7 +1,7 @@
 "use client";
 
 import { StateMessage } from "@/components/ui/StateMessage";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Banknote,
   CalendarClock,
@@ -13,11 +13,19 @@ import {
 } from "lucide-react";
 import type {
   CompromisoItem,
+  RecaudoEntidadItem,
+  RecaudoFacturaItem,
   RecaudoReincidenciaResponse,
+  ReincidenciaItem,
 } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { DataBarCell } from "@/components/ui/DataBarCell";
+
+const EMPTY_COMPROMISOS: CompromisoItem[] = [];
+const EMPTY_POR_ENTIDAD: RecaudoEntidadItem[] = [];
+const EMPTY_FACTURAS: RecaudoFacturaItem[] = [];
+const EMPTY_REINCIDENCIA: ReincidenciaItem[] = [];
 
 interface RecaudoReincidenciaViewProps {
   data: RecaudoReincidenciaResponse | null;
@@ -25,6 +33,7 @@ interface RecaudoReincidenciaViewProps {
   error: string | null;
   sqlDown: boolean;
   onRetry: () => void;
+  onResetFilters?: () => void;
 }
 
 type SubTab = "recaudo" | "reincidencia" | "compromisos";
@@ -49,6 +58,7 @@ export function RecaudoReincidenciaView({
   error,
   sqlDown,
   onRetry,
+  onResetFilters,
 }: RecaudoReincidenciaViewProps) {
   const [subTab, setSubTab] = useState<SubTab>("recaudo");
   const [compromisosLocal, setCompromisosLocal] = useState<CompromisoItem[] | null>(null);
@@ -62,8 +72,33 @@ export function RecaudoReincidenciaView({
   const [fechaLimite, setFechaLimite] = useState("");
   const [observacion, setObservacion] = useState("");
 
-  const compromisos = compromisosLocal ?? data?.compromisos ?? [];
+  const compromisos = compromisosLocal ?? data?.compromisos ?? EMPTY_COMPROMISOS;
+  const porEntidad = data?.recaudo?.por_entidad ?? EMPTY_POR_ENTIDAD;
+  const facturas = data?.recaudo?.facturas ?? EMPTY_FACTURAS;
+  const reincidencia = data?.reincidencia ?? EMPTY_REINCIDENCIA;
   const recRes = data?.recaudo?.resumen;
+
+  const entidadKeyByRow = useMemo(
+    () =>
+      new Map<RecaudoEntidadItem, string>(
+        porEntidad.map((row, idx) => [row, String(idx)])
+      ),
+    [porEntidad]
+  );
+  const facturaKeyByRow = useMemo(
+    () =>
+      new Map<RecaudoFacturaItem, string>(
+        facturas.map((row, idx) => [row, String(idx)])
+      ),
+    [facturas]
+  );
+  const reincidenciaKeyByRow = useMemo(
+    () =>
+      new Map<ReincidenciaItem, string>(
+        reincidencia.map((row, idx) => [row, String(idx)])
+      ),
+    [reincidencia]
+  );
 
   // Server data changed: drop any locally cached list
   useEffect(() => {
@@ -169,7 +204,7 @@ export function RecaudoReincidenciaView({
     setSubTab("compromisos");
   };
 
-  if ((!data && !error) || (loading && data?.connected === false)) {
+  if (loading || (!data && !error)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -225,14 +260,14 @@ export function RecaudoReincidenciaView({
           label="Saldo Cartera Objetada"
           value={recRes?.saldo_actual ?? 0}
           formatter={formatCopCompact}
-          subtitle={`Notas crédito: ${formatCopCompact(recRes?.notas_credito ?? 0)} · ${formatInt(recRes?.total_facturas ?? 0)} fact.`}
+          subtitle={`Glosado: ${formatCopCompact(recRes?.valor_glosado ?? 0)} · Devuelto: ${formatCopCompact(recRes?.valor_devuelto ?? 0)} · NC: ${formatCopCompact(recRes?.notas_credito ?? 0)}`}
           icon={<CalendarClock className="h-4 w-4 text-amber-500" />}
           accentTone="amber"
-          exactTooltip={`Saldo pendiente actual de cobro de las facturas que recibieron glosas o devoluciones en el periodo. Valor exacto: ${formatCop(recRes?.saldo_actual ?? 0)}`}
+          exactTooltip={`Saldo pendiente actual de cobro de las facturas que recibieron glosas o devoluciones en el periodo (${formatInt(recRes?.total_facturas ?? 0)} fact.). Glosado: ${formatCop(recRes?.valor_glosado ?? 0)} · Devuelto: ${formatCop(recRes?.valor_devuelto ?? 0)} · Notas crédito: ${formatCop(recRes?.notas_credito ?? 0)}. Valor exacto: ${formatCop(recRes?.saldo_actual ?? 0)}`}
         />
         <KpiCard
           label="Reincidencia y Compromisos"
-          value={data?.reincidencia?.length ?? 0}
+          value={reincidencia.length}
           formatter={(n: number) => formatInt(Math.round(n))}
           subtitle={`Causales repetidas · ${formatInt(pendientesComp)} compromisos activos`}
           icon={<Repeat className="h-4 w-4 text-rose-500" />}
@@ -245,6 +280,7 @@ export function RecaudoReincidenciaView({
       <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-2">
         <button
           type="button"
+          aria-pressed={subTab === "recaudo"}
           onClick={() => setSubTab("recaudo")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
             subTab === "recaudo"
@@ -253,10 +289,11 @@ export function RecaudoReincidenciaView({
           }`}
         >
           <Coins className="h-3.5 w-3.5" />
-          Recaudo Efectivo ({formatInt(data?.recaudo?.por_entidad?.length ?? 0)} EPS)
+          Recaudo Efectivo ({formatInt(porEntidad.length)} EPS)
         </button>
         <button
           type="button"
+          aria-pressed={subTab === "reincidencia"}
           onClick={() => setSubTab("reincidencia")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
             subTab === "reincidencia"
@@ -265,10 +302,11 @@ export function RecaudoReincidenciaView({
           }`}
         >
           <Repeat className="h-3.5 w-3.5" />
-          Reincidencia DGH ({formatInt(data?.reincidencia?.length ?? 0)})
+          Reincidencia DGH ({formatInt(reincidencia.length)})
         </button>
         <button
           type="button"
+          aria-pressed={subTab === "compromisos"}
           onClick={() => setSubTab("compromisos")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
             subTab === "compromisos"
@@ -296,6 +334,7 @@ export function RecaudoReincidenciaView({
                     <th className="px-3 py-2.5 text-right">Facturas</th>
                     <th className="px-3 py-2.5 text-right">Facturado</th>
                     <th className="px-3 py-2.5 text-right">Glosado</th>
+                    <th className="px-3 py-2.5 text-right">Devuelto</th>
                     <th className="px-3 py-2.5 text-right">Caja Periodo</th>
                     <th className="px-3 py-2.5 text-right">Recaudo Efectivo</th>
                     <th className="px-3 py-2.5 text-right">Saldo</th>
@@ -303,15 +342,19 @@ export function RecaudoReincidenciaView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {(data?.recaudo?.por_entidad ?? []).length === 0 ? (
+                  {porEntidad.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                        <StateMessage variant="empty" title="Sin movimientos de recaudo en el periodo" />
+                      <td colSpan={9} className="px-4 py-8 text-center text-[var(--text-muted)]">
+                        <StateMessage
+                          variant="empty"
+                          title="Sin movimientos de recaudo en el periodo"
+                          onResetFilters={onResetFilters}
+                        />
                       </td>
                     </tr>
                   ) : (
-                    data?.recaudo?.por_entidad.map((e) => (
-                      <tr key={`${e.nit_entidad}-${e.entidad_eps}`} className="hover:bg-[var(--bg-surface-1)]/60">
+                    porEntidad.map((e) => (
+                      <tr key={entidadKeyByRow.get(e) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                         <td className="px-3 py-2">
                           <div className="font-medium text-[var(--text-primary)]">{e.entidad_eps}</div>
                           <div className="font-mono text-[10px] text-[var(--text-muted)]">{e.nit_entidad}</div>
@@ -322,6 +365,9 @@ export function RecaudoReincidenciaView({
                         </td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums" title={formatCop(e.valor_glosado)}>
                           {formatCopCompact(e.valor_glosado)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums" title={formatCop(e.valor_devuelto ?? 0)}>
+                          {formatCopCompact(e.valor_devuelto ?? 0)}
                         </td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums text-[#188DCC]" title={formatCop(e.recaudo_caja_periodo)}>
                           {formatCopCompact(e.recaudo_caja_periodo)}
@@ -339,11 +385,44 @@ export function RecaudoReincidenciaView({
                     ))
                   )}
                 </tbody>
+                {porEntidad.length > 0 && recRes && (
+                  <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
+                    <tr>
+                      <td className="px-3 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
+                        Resumen ({formatInt(porEntidad.length)} EPS)
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(recRes.total_facturas)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums" title={formatCop(recRes.valor_facturado)}>
+                        {formatCopCompact(recRes.valor_facturado)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums" title={formatCop(recRes.valor_glosado)}>
+                        {formatCopCompact(recRes.valor_glosado)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums" title={formatCop(recRes.valor_devuelto ?? 0)}>
+                        {formatCopCompact(recRes.valor_devuelto ?? 0)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#188DCC]" title={formatCop(recRes.recaudo_caja_periodo)}>
+                        {formatCopCompact(recRes.recaudo_caja_periodo)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400" title={formatCop(recRes.recaudo_efectivo)}>
+                        {formatCopCompact(recRes.recaudo_efectivo)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums" title={formatCop(recRes.saldo_actual)}>
+                        {formatCopCompact(recRes.saldo_actual)}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <DataBarCell percentage={recRes.tasa_recaudo_pct} />
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
 
-          {(data?.recaudo?.facturas?.length ?? 0) > 0 && (
+          {facturas.length > 0 && (
             <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]">
               <div className="border-b border-[var(--border-subtle)] px-3.5 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
                 Top Facturas Objetadas con Recaudo Reciente
@@ -363,8 +442,8 @@ export function RecaudoReincidenciaView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
-                    {data?.recaudo?.facturas.map((f) => (
-                      <tr key={f.numero_factura} className="hover:bg-[var(--bg-surface-1)]/60">
+                    {facturas.map((f) => (
+                      <tr key={facturaKeyByRow.get(f) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                         <td className="px-3 py-2 font-mono font-semibold">{f.numero_factura}</td>
                         <td className="px-3 py-2">{f.entidad_eps}</td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums">{formatCopCompact(f.valor_inicial)}</td>
@@ -403,15 +482,19 @@ export function RecaudoReincidenciaView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(data?.reincidencia ?? []).length === 0 ? (
+                {reincidencia.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                      <StateMessage variant="empty" title="Sin causales reincidentes en el periodo" />
+                      <StateMessage
+                        variant="empty"
+                        title="Sin causales reincidentes en el periodo"
+                        onResetFilters={onResetFilters}
+                      />
                     </td>
                   </tr>
                 ) : (
-                  data?.reincidencia.map((r, idx) => (
-                    <tr key={`${r.codigo_centro_costo}-${r.codigo_motivo}-${idx}`} className="hover:bg-[var(--bg-surface-1)]/60">
+                  reincidencia.map((r) => (
+                    <tr key={reincidenciaKeyByRow.get(r) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                       <td className="px-3 py-2">
                         <div className="font-medium text-[var(--text-primary)]">{r.nombre_centro_costo}</div>
                         <div className="font-mono text-[10px] text-[var(--text-muted)]">{r.codigo_centro_costo}</div>
@@ -534,7 +617,12 @@ export function RecaudoReincidenciaView({
                   {compromisos.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                        <StateMessage variant="empty" title="Sin compromisos registrados" message="Crea uno desde el formulario o desde Reincidencia DGH." />
+                        <StateMessage
+                          variant="empty"
+                          title="Sin compromisos registrados"
+                          message="Crea uno desde el formulario o desde Reincidencia DGH."
+                          onResetFilters={onResetFilters}
+                        />
                       </td>
                     </tr>
                   ) : (

@@ -333,7 +333,6 @@ export function CentrosCostoScreen({
       >
         <div
           role="group"
-          tabIndex={0}
           aria-label="Total objetado"
           aria-describedby={`${kpiId}-total`}
           title={totalHint}
@@ -355,7 +354,6 @@ export function CentrosCostoScreen({
 
         <div
           role="group"
-          tabIndex={0}
           aria-label="Glosas"
           aria-describedby={`${kpiId}-glosas`}
           style={{ boxShadow: "var(--shadow-card)" }}
@@ -518,6 +516,7 @@ export function CentrosCostoScreen({
         <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-0.5">
           <button
             type="button"
+            aria-pressed={viewMode === "resumen"}
             onClick={() => setViewMode("resumen")}
             className={`focus-ring-clinical inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               viewMode === "resumen"
@@ -530,6 +529,7 @@ export function CentrosCostoScreen({
           </button>
           <button
             type="button"
+            aria-pressed={viewMode === "tabla"}
             onClick={() => setViewMode("tabla")}
             className={`focus-ring-clinical inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               viewMode === "tabla"
@@ -554,7 +554,19 @@ export function CentrosCostoScreen({
 
       {/* 3. Charts-only view when Gráficas is active; Table-only when Detalle completo is active */}
       {viewMode === "resumen" && !enrichedRows.length ? (
-        <StateMessage variant="empty" title="Sin glosas en el periodo" onClearTableFilters={onClearTableFilters} onResetFilters={onResetFilters} />
+        <StateMessage
+          variant="empty"
+          title="Sin glosas en el periodo"
+          onClearTableFilters={
+            onClearTableFilters
+              ? () => {
+                  clearLocalFilters();
+                  onClearTableFilters();
+                }
+              : undefined
+          }
+          onResetFilters={onResetFilters}
+        />
       ) : viewMode === "resumen" ? (
         <div data-stage>
           <ParetoCentrosChart
@@ -597,6 +609,7 @@ export function CentrosCostoScreen({
 
             <button
               type="button"
+              aria-pressed={hideUnclassified}
               onClick={() => {
                 setHideUnclassified((p) => !p);
                 setLocalPage(1);
@@ -612,6 +625,7 @@ export function CentrosCostoScreen({
 
             <button
               type="button"
+              aria-pressed={onlyPareto80}
               onClick={() => {
                 setOnlyPareto80((p) => !p);
                 setLocalPage(1);
@@ -645,8 +659,19 @@ export function CentrosCostoScreen({
             changeFilter: (label, value) => { setLocalPage(1); table.changeFilter(label, value); },
           }}
           leadingHeader={<th scope="col" className="w-10 px-2"><span className="sr-only">Detalle</span></th>}
-          onClearTableFilters={selectedChartCentro || localSearch.trim() || hideUnclassified || onlyPareto80
-            ? clearLocalFilters : onClearTableFilters}
+          onClearTableFilters={
+            selectedChartCentro ||
+            localSearch.trim() ||
+            hideUnclassified ||
+            onlyPareto80 ||
+            table.hasFilters ||
+            onClearTableFilters
+              ? () => {
+                  clearLocalFilters();
+                  onClearTableFilters?.();
+                }
+              : undefined
+          }
           onResetFilters={onResetFilters}
           footer={
             <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">

@@ -41,12 +41,17 @@ const detalleColumns: TableColumn<DevolucionDetalleItem>[] = [
   { label: "Devuelto", value: r => r.valor_devuelto, right: true },
 ];
 
+const EMPTY_MOTIVOS: DevolucionMotivoItem[] = [];
+const EMPTY_ENTIDADES: DevolucionEntidadItem[] = [];
+const EMPTY_DETALLE: DevolucionDetalleItem[] = [];
+
 interface DevolucionesViewProps {
   data: DevolucionesResponse | null;
   loading: boolean;
   error: string | null;
   sqlDown: boolean;
   onRetry: () => void;
+  onResetFilters?: () => void;
 }
 
 export function DevolucionesView({
@@ -55,16 +60,41 @@ export function DevolucionesView({
   error,
   sqlDown,
   onRetry,
+  onResetFilters,
 }: DevolucionesViewProps) {
   const [search, setSearch] = useState("");
   const [semaforoFilter, setSemaforoFilter] = useState("TODOS");
 
   const res = data?.resumen;
+  const porMotivo = data?.por_motivo ?? EMPTY_MOTIVOS;
+  const porEntidad = data?.por_entidad ?? EMPTY_ENTIDADES;
+  const detalleList = data?.detalle ?? EMPTY_DETALLE;
+
+  const motivoKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionMotivoItem, string>(
+        porMotivo.map((row, idx) => [row, String(idx)])
+      ),
+    [porMotivo]
+  );
+  const entidadKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionEntidadItem, string>(
+        porEntidad.map((row, idx) => [row, String(idx)])
+      ),
+    [porEntidad]
+  );
+  const detalleKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionDetalleItem, string>(
+        detalleList.map((row, idx) => [row, String(idx)])
+      ),
+    [detalleList]
+  );
 
   const filteredDetalle = useMemo(() => {
-    const list = data?.detalle ?? [];
     const q = search.trim().toLowerCase();
-    return list.filter((item) => {
+    return detalleList.filter((item) => {
       if (semaforoFilter !== "TODOS" && item.semaforo_termino !== semaforoFilter) {
         return false;
       }
@@ -78,15 +108,15 @@ export function DevolucionesView({
         item.nit_entidad.toLowerCase().includes(q)
       );
     });
-  }, [data, search, semaforoFilter]);
+  }, [detalleList, search, semaforoFilter]);
 
-  const motivos = useTableRows(data?.por_motivo ?? [], motivosColumns);
+  const motivos = useTableRows(porMotivo, motivosColumns);
 
-  const entidades = useTableRows(data?.por_entidad ?? [], entidadesColumns);
+  const entidades = useTableRows(porEntidad, entidadesColumns);
 
   const detalle = useTableRows(filteredDetalle, detalleColumns);
 
-  if ((!data && !error) || (loading && data?.connected === false)) {
+  if (loading || (!data && !error)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -219,9 +249,10 @@ export function DevolucionesView({
           <DataTable
             label="Devoluciones por causal"
             table={motivos}
+            onResetFilters={onResetFilters}
           >
             {(m) => (
-              <tr key={m.codigo_concepto} className="hover:bg-[var(--bg-surface-1)]/60">
+              <tr key={motivoKeyByRow.get(m) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                 <td className="px-3 py-2 font-mono font-semibold text-[#D97706]">
                   {m.codigo_concepto}
                 </td>
@@ -258,9 +289,10 @@ export function DevolucionesView({
           <DataTable
             label="Devoluciones por entidad"
             table={entidades}
+            onResetFilters={onResetFilters}
           >
-            {(e, idx) => (
-              <tr key={`${e.nit_entidad}-${idx}`} className="hover:bg-[var(--bg-surface-1)]/60">
+            {(e) => (
+              <tr key={entidadKeyByRow.get(e) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
                 <td className="px-3 py-2">
                   <div className="font-medium text-[var(--text-primary)]">{e.entidad_eps}</div>
                   <div className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -333,10 +365,11 @@ export function DevolucionesView({
               ? () => { setSearch(""); setSemaforoFilter("TODOS"); }
               : undefined
           }
+          onResetFilters={onResetFilters}
         >
-          {(item, idx) => (
+          {(item) => (
             <tr
-              key={`${item.id_glosa}-${item.numero_factura}-${idx}`}
+              key={detalleKeyByRow.get(item) ?? ""}
               className="h-[44px] border-l-[3px] border-l-[#D97706] hover:bg-[var(--bg-surface-1)]/60"
             >
               <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
