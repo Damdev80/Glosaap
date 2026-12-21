@@ -2,20 +2,12 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
-import {
-  flexRender,
-  type SortingState,
-} from "@tanstack/react-table";
-import {
-  getCoreRowModel,
-  getSortedRowModel,
-  type LegacyColumnDef,
-  useLegacyTable,
-} from "@tanstack/react-table/legacy";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
+import { StateMessage } from "@/components/ui/StateMessage";
+import type { EmptyActions } from "@/components/workspace/shared";
 import {
   AlertTriangle,
-  ArrowUpDown,
+  RotateCcw,
   BarChart3,
   DollarSign,
   Layers,
@@ -43,12 +35,12 @@ import {
   buildParetoSeries,
 } from "@/components/ParetoCentrosChart";
 
-interface CentrosCostoScreenProps {
+interface CentrosCostoScreenProps extends EmptyActions {
   report: GlosasReportResponse;
   filters: LocalTableFilters;
   onFilterMotivo: (motivoCodigo: string) => void;
   onFilterToCentroDetail: (centroNombre: string) => void;
-  onResetFilters: () => void;
+  onDevoluciones: () => void;
 }
 
 interface CentroEnrichedRow extends ResumenCentroCosto {
@@ -59,15 +51,30 @@ interface CentroEnrichedRow extends ResumenCentroCosto {
   sparkline: number[];
 }
 
+const columns: TableColumn<CentroEnrichedRow>[] = [
+  { label: "Código", value: r => r.codigo_centro_costo },
+  { label: "Centro de costos", value: r => r.nombre_centro_costo },
+  { label: "Glosas", value: r => r.cantidad_glosas, right: true },
+  { label: "Facturas", value: r => r.facturas_afectadas, right: true },
+  { label: "Total glosado", value: r => r.total_valor_glosado, right: true },
+  { label: "Participación", value: r => r.participacion_pct },
+];
+
+function centroKey(row: CentroEnrichedRow) {
+  return `${row.codigo_centro_costo}::${row.nombre_centro_costo}`;
+}
+
 export function CentrosCostoScreen({
   report,
   filters,
   onFilterMotivo,
   onFilterToCentroDetail,
   onResetFilters,
+  onClearTableFilters,
+  onDevoluciones,
 }: CentrosCostoScreenProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const tableContainerRef = useRef<HTMLDivElement | null>(null);
+  const kpiId = React.useId();
 
   const [selectedChartCentro, setSelectedChartCentro] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"resumen" | "tabla">("resumen");
@@ -76,9 +83,6 @@ export function CentrosCostoScreen({
   const [onlyPareto80, setOnlyPareto80] = useState(false);
   const [localPage, setLocalPage] = useState(1);
   const [localPageSize, setLocalPageSize] = useState(30);
-  const [sorting, setSorting] = useState<SortingState>([
-    { id: "total_valor_glosado", desc: true },
-  ]);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
   // Single staggered GSAP entrance sequence (<= 550ms, respects prefers-reduced-motion)
@@ -133,7 +137,7 @@ export function CentrosCostoScreen({
   }, [report]);
 
   // Apply search + cross-filter from Pareto chart + motivo filter + local pills
-  const filteredRows = useMemo(() => {
+  const baseRows = useMemo(() => {
     const qGlobal = filters.search.trim().toLowerCase();
     const qLocal = localSearch.trim().toLowerCase();
     return enrichedRows.filter((row) => {
@@ -264,7 +268,7 @@ export function CentrosCostoScreen({
           topMot.participacion_pct
         )} (${formatCopCompact(topMot.total_valor_glosado)}) en ${formatInt(
           topMot.cantidad_glosas
-        )} objeciones.`,
+        )} glosas.`,
         actionLabel: `Filtrar motivo ${topMot.codigo_motivo}`,
         onAction: () => onFilterMotivo(topMot.codigo_motivo),
       });
@@ -273,126 +277,25 @@ export function CentrosCostoScreen({
     return list;
   }, [enrichedRows, onFilterMotivo, report.resumen_top_motivos, top1, top2, top2Pct, top2Val]);
 
-  const columns = useMemo<LegacyColumnDef<CentroEnrichedRow, unknown>[]>(
-    () => [
-      {
-        id: "expand",
-        enableSorting: false,
-        header: () => <span className="sr-only">Detalle</span>,
-        cell: ({ row }) => {
-          const ccKey = `${row.original.codigo_centro_costo}::${row.original.nombre_centro_costo}`;
-          return (
-            <ExpandToggleButton
-              expanded={Boolean(expandedMap[ccKey])}
-              onToggle={() =>
-                setExpandedMap((prev) => ({ ...prev, [ccKey]: !prev[ccKey] }))
-              }
-              label={`Ver detalle de ${row.original.nombre_centro_costo}`}
-            />
-          );
-        },
-      },
-      {
-        id: "codigo_centro_costo",
-        accessorKey: "codigo_centro_costo",
-        header: "Código",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-            {row.original.codigo_centro_costo}
-          </span>
-        ),
-      },
-      {
-        id: "nombre_centro_costo",
-        accessorKey: "nombre_centro_costo",
-        header: "Centro de Costos",
-        cell: ({ row }) => {
-          const ccKey = `${row.original.codigo_centro_costo}::${row.original.nombre_centro_costo}`;
-          return (
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedMap((prev) => ({ ...prev, [ccKey]: !prev[ccKey] }))
-              }
-              className="focus-ring-clinical text-left text-xs font-medium text-[var(--text-primary)] hover:text-[#188DCC]"
-            >
-              {row.original.nombre_centro_costo}
-            </button>
-          );
-        },
-      },
-      {
-        id: "cantidad_glosas",
-        accessorKey: "cantidad_glosas",
-        header: "Glosas",
-        cell: ({ row }) => (
-          <span className="block text-right font-mono text-xs tabular-nums text-[var(--text-secondary)]">
-            {formatInt(row.original.cantidad_glosas)}
-          </span>
-        ),
-      },
-      {
-        id: "facturas_afectadas",
-        accessorKey: "facturas_afectadas",
-        header: "Facturas",
-        cell: ({ row }) => (
-          <span className="block text-right font-mono text-xs tabular-nums text-[var(--text-secondary)]">
-            {formatInt(row.original.facturas_afectadas)}
-          </span>
-        ),
-      },
-      {
-        id: "total_valor_glosado",
-        accessorKey: "total_valor_glosado",
-        header: "Total Glosado",
-        cell: ({ row }) => (
-          <span
-            title={formatCop(row.original.total_valor_glosado)}
-            className="block text-right font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]"
-          >
-            {formatCopCompact(row.original.total_valor_glosado)}
-          </span>
-        ),
-      },
-      {
-        id: "participacion_pct",
-        accessorKey: "participacion_pct",
-        header: "Participación",
-        cell: ({ row }) => (
-          <DataBarCell percentage={row.original.participacion_pct} />
-        ),
-      },
-    ],
-    [expandedMap]
-  );
-
-  const table = useLegacyTable({
-    data: filteredRows,
-    columns,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getRowId: (row) => `${row.codigo_centro_costo}::${row.nombre_centro_costo}`,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-  });
-
-  const tableRows = table.getRowModel().rows;
+  const table = useTableRows(baseRows, columns, "Total glosado");
+  const filteredRows = table.filtered;
+  const tableRows = table.rows;
+  // Expanded previews have variable height. Each local page contains at most 100 centers.
   const totalLocalPages = Math.max(1, Math.ceil(tableRows.length / localPageSize));
   const safeLocalPage = Math.min(localPage, totalLocalPages);
-  const visibleRows = tableRows.slice(
+  const visibleRows = useMemo(() => tableRows.slice(
     (safeLocalPage - 1) * localPageSize,
     safeLocalPage * localPageSize
-  );
-  const anyExpanded = Object.values(expandedMap).some(Boolean);
-  const useVirtual = visibleRows.length > 200 && !anyExpanded;
+  ), [tableRows, safeLocalPage, localPageSize]);
 
-  const rowVirtualizer = useVirtualizer({
-    count: visibleRows.length,
-    getScrollElement: () => tableContainerRef.current,
-    estimateSize: () => 42,
-    overscan: 12,
-    enabled: useVirtual,
-  });
+  function clearLocalFilters() {
+    setSelectedChartCentro(null);
+    setHideUnclassified(false);
+    setOnlyPareto80(false);
+    setLocalSearch("");
+    table.clearFilters();
+    setLocalPage(1);
+  }
 
   const filteredTotals = useMemo(() => {
     return filteredRows.reduce(
@@ -407,6 +310,7 @@ export function CentrosCostoScreen({
   }, [filteredRows]);
 
   const hasLocalFilters =
+    table.hasFilters ||
     selectedChartCentro !== null ||
     hideUnclassified ||
     onlyPareto80 ||
@@ -415,18 +319,103 @@ export function CentrosCostoScreen({
     filters.motivo_general !== "TODOS";
 
   const deltaValorPct = lastDiff?.variacion_valor_pct ?? null;
-  const glosasNetas =
-    report.kpis.cantidad_glosas_netas ??
-    Math.max(0, report.kpis.total_glosas - (report.kpis.cantidad_devoluciones || 0));
+  const { kpis } = report;
+  const totalHint = `Suma de glosas y devoluciones del periodo. Valor exacto: ${formatCop(kpis.valor_total_objetado)}`;
+  const glosasHint = `Solo ítems de glosa del periodo, sin devoluciones. Valor exacto: ${formatCop(kpis.valor_total_glosado)}`;
+  const devolucionesHint = `Solo devoluciones del periodo. Valor exacto: ${formatCop(kpis.valor_devoluciones)}. Ver el detalle de devoluciones.`;
 
   return (
     <div ref={stageRef} className="space-y-3.5 pb-6">
       {/* 1. Compact Horizontal KPI Strip (~76px height) */}
       <div
         data-stage
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"
       >
-        {/* Card 1: Multi-metric summary grid (Glosas / Devol / Vencidas / Por vencer / Facturas) */}
+        <div
+          role="group"
+          tabIndex={0}
+          aria-label="Total objetado"
+          aria-describedby={`${kpiId}-total`}
+          title={totalHint}
+          style={{ boxShadow: "var(--shadow-card)" }}
+          className="focus-ring-clinical flex min-h-[78px] items-center justify-between gap-3 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 py-3"
+        >
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Total objetado</p>
+            <p className="mt-1 font-mono text-xl font-bold leading-none tabular-nums text-[var(--accent-primary)]">
+              {formatCopCompact(kpis.valor_total_objetado)}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--text-muted)]">Glosas + devoluciones</p>
+            <span id={`${kpiId}-total`} className="sr-only">{totalHint}</span>
+          </div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+            <DollarSign className="h-4 w-4" aria-hidden="true" />
+          </div>
+        </div>
+
+        <div
+          role="group"
+          tabIndex={0}
+          aria-label="Glosas"
+          aria-describedby={`${kpiId}-glosas`}
+          style={{ boxShadow: "var(--shadow-card)" }}
+          title={glosasHint}
+          className="focus-ring-clinical flex min-h-[78px] items-center justify-between gap-3 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 py-3"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+              Glosas
+            </p>
+            <span id={`${kpiId}-glosas`} className="sr-only">{glosasHint}</span>
+            <div className="mt-1 flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-xl font-bold leading-none tabular-nums text-[var(--accent-primary)]">
+                {formatCopCompact(report.kpis.valor_total_glosado)}
+              </span>
+              {deltaValorPct !== null && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                    deltaValorPct <= 0
+                      ? "bg-[#ECFDF5] text-[#059669] dark:bg-emerald-950/50 dark:text-emerald-300"
+                      : "bg-[#FEF2F2] text-[#DC2626] dark:bg-rose-950/50 dark:text-rose-300"
+                  }`}
+                >
+                  {deltaValorPct > 0 ? "+" : ""}
+                  {deltaValorPct.toFixed(1)}% vs. ant.
+                </span>
+              )}
+            </div>
+            <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
+              {formatInt(kpis.total_glosas)} ítems · {formatPct(kpis.porcentaje_glosado)} sobre facturado ({formatCopCompact(kpis.valor_total_facturado)})
+            </p>
+          </div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+            <DollarSign className="h-4 w-4" aria-hidden="true" />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onDevoluciones}
+          aria-describedby={`${kpiId}-devoluciones`}
+          title={devolucionesHint}
+          style={{ boxShadow: "var(--shadow-card)" }}
+          className="focus-ring-clinical flex min-h-[78px] items-center justify-between gap-3 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 py-3 text-left hover:border-[var(--accent-primary)]"
+        >
+          <span>
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Devoluciones</span>
+            <span className="mt-1 block font-mono text-xl font-bold leading-none tabular-nums text-[var(--accent-primary)]">
+              {formatCopCompact(kpis.valor_devoluciones)}
+            </span>
+            <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+              {formatInt(kpis.cantidad_devoluciones)} devoluciones · Ver detalle
+            </span>
+          </span>
+          <span id={`${kpiId}-devoluciones`} hidden>{devolucionesHint}</span>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+          </span>
+        </button>
+
         <div
           style={{ boxShadow: "var(--shadow-card)" }}
           title="Conteo de ítems glosados, devoluciones recibidas, casos vencidos o próximos a vencer (plazo de 15 días hábiles) y facturas únicas afectadas en el periodo."
@@ -443,13 +432,13 @@ export function CentrosCostoScreen({
           <div className="mt-1.5 grid grid-cols-5 gap-1.5 text-center">
             <div>
               <p className="font-mono text-sm font-bold tabular-nums text-[var(--text-primary)]">
-                {formatInt(glosasNetas)}
+                {formatInt(kpis.total_glosas)}
               </p>
               <p className="text-[9px] font-medium uppercase text-[var(--text-muted)]">Glosas</p>
             </div>
             <div>
               <p className="font-mono text-sm font-bold tabular-nums text-[var(--text-primary)]">
-                {formatInt(report.kpis.cantidad_devoluciones || 0)}
+                {formatInt(kpis.cantidad_devoluciones)}
               </p>
               <p className="text-[9px] font-medium uppercase text-[var(--text-muted)]">Devol.</p>
             </div>
@@ -474,46 +463,9 @@ export function CentrosCostoScreen({
           </div>
         </div>
 
-        {/* Card 2: Valor Total Glosado */}
         <div
           style={{ boxShadow: "var(--shadow-card)" }}
-          title={`Suma total del valor objetado (glosas + devoluciones) recibidas en el periodo seleccionado. Valor exacto: ${formatCop(report.kpis.valor_total_glosado)}`}
-          className="flex min-h-[78px] items-center justify-between gap-3 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 py-3"
-        >
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-              Valor Total Glosado
-            </p>
-            <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <span className="font-mono text-xl font-bold leading-none tabular-nums text-[var(--accent-primary)]">
-                {formatCopCompact(report.kpis.valor_total_glosado)}
-              </span>
-              {deltaValorPct !== null && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
-                    deltaValorPct <= 0
-                      ? "bg-[#ECFDF5] text-[#059669] dark:bg-emerald-950/50 dark:text-emerald-300"
-                      : "bg-[#FEF2F2] text-[#DC2626] dark:bg-rose-950/50 dark:text-rose-300"
-                  }`}
-                >
-                  {deltaValorPct > 0 ? "+" : ""}
-                  {deltaValorPct.toFixed(1)}% vs. ant.
-                </span>
-              )}
-            </div>
-            <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
-              {report.kpis.porcentaje_glosado.toFixed(1)}% sobre facturado ({formatCopCompact(report.kpis.valor_total_facturado)})
-            </p>
-          </div>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-            <DollarSign className="h-4 w-4" aria-hidden="true" />
-          </div>
-        </div>
-
-        {/* Card 3: Promedio por Glosa / Devolución */}
-        <div
-          style={{ boxShadow: "var(--shadow-card)" }}
-          title={`Valor promedio objetado por cada ítem de glosa o devolución en el periodo. Valor exacto: ${formatCop(report.kpis.promedio_por_glosa)}`}
+          title={`Valor promedio por ítem de glosa del periodo, sin devoluciones. Valor exacto: ${formatCop(report.kpis.promedio_por_glosa)}`}
           className="flex min-h-[78px] items-center justify-between gap-3 rounded-[11px] border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] px-4 py-3"
         >
           <div className="min-w-0">
@@ -532,7 +484,6 @@ export function CentrosCostoScreen({
           </div>
         </div>
 
-        {/* Card 4: Concentración Top 2 */}
         <div
           style={{ boxShadow: "var(--shadow-card)" }}
           title={`Porcentaje del valor glosado que concentran los 2 centros de costo con mayor monto (${top1?.nombre_centro_costo || "-"} + ${top2?.nombre_centro_costo || "-"}: ${formatCop(top2Val)}).`}
@@ -602,7 +553,9 @@ export function CentrosCostoScreen({
       </div>
 
       {/* 3. Charts-only view when Gráficas is active; Table-only when Detalle completo is active */}
-      {viewMode === "resumen" ? (
+      {viewMode === "resumen" && !enrichedRows.length ? (
+        <StateMessage variant="empty" title="Sin glosas en el periodo" onClearTableFilters={onClearTableFilters} onResetFilters={onResetFilters} />
+      ) : viewMode === "resumen" ? (
         <div data-stage>
           <ParetoCentrosChart
             centros={report.resumen_por_centro_costo}
@@ -683,200 +636,76 @@ export function CentrosCostoScreen({
           </div>
         </div>
 
-        {/* Clean Minimalist Table */}
-        <div ref={tableContainerRef} className="overflow-x-auto">
-          {visibleRows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center">
-              <p className="text-sm font-medium text-[var(--text-primary)]">
-                No hay centros de costo que coincidan con los filtros activos
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedChartCentro(null);
-                  onResetFilters();
-                }}
-                className="focus-ring-clinical rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[#188DCC] hover:border-[#188DCC]"
-              >
-                Limpiar filtros
-              </button>
-            </div>
-          ) : (
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="bg-[var(--bg-surface-1)]/60 text-[11px] font-medium text-[var(--text-muted)]">
-                {table.getHeaderGroups().map((hg) => (
-                  <tr
-                    key={hg.id}
-                    className="border-b border-[var(--border-subtle)]"
-                  >
-                    {hg.headers.map((header) => {
-                      const canSort = header.column.getCanSort();
-                      const isSorted = header.column.getIsSorted();
-                      const isExpandCol = header.column.id === "expand";
-                      const isNumericCol = [
-                        "cantidad_glosas",
-                        "facturas_afectadas",
-                        "total_valor_glosado",
-                      ].includes(header.column.id);
-                      return (
-                        <th
-                          key={header.id}
-                          className={`${isExpandCol ? "w-9 px-2" : "px-3"} py-2 ${
-                            isNumericCol ? "text-right" : ""
-                          }`}
-                        >
-                          {header.isPlaceholder ? null : canSort ? (
-                            <button
-                              type="button"
-                              onClick={header.column.getToggleSortingHandler()}
-                              className={`group focus-ring-clinical inline-flex items-center gap-1 hover:text-[var(--text-primary)] ${
-                                isNumericCol ? "justify-end" : ""
-                              } ${isSorted ? "font-semibold text-[var(--accent-primary)]" : ""}`}
-                            >
-                              <span>
-                                {flexRender(
-                                  header.column.columnDef.header,
-                                  header.getContext()
-                                )}
-                              </span>
-                              <ArrowUpDown
-                                className={`h-3 w-3 shrink-0 transition-opacity ${
-                                  isSorted
-                                    ? "text-[var(--accent-primary)] opacity-100"
-                                    : "opacity-0 group-hover:opacity-60"
-                                }`}
-                                aria-hidden="true"
-                              />
-                            </button>
-                          ) : (
-                            flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )
-                          )}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </thead>
-
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {useVirtual ? (
-                  <>
-                    {rowVirtualizer.getVirtualItems().length > 0 && (
-                      <tr style={{ height: `${rowVirtualizer.getVirtualItems()[0].start}px` }}>
-                        <td colSpan={columns.length} />
-                      </tr>
-                    )}
-                    {rowVirtualizer.getVirtualItems().map((vRow) => {
-                      const row = visibleRows[vRow.index];
-                      const ccKey = `${row.original.codigo_centro_costo}::${row.original.nombre_centro_costo}`;
-                      const isExpanded = Boolean(expandedMap[ccKey]);
-                      return (
-                        <React.Fragment key={row.id}>
-                          <tr
-                            className={`transition-colors duration-150 ${
-                              isExpanded
-                                ? "bg-[var(--bg-surface-1)]/70"
-                                : "hover:bg-[var(--bg-surface-1)]/50"
-                            }`}
-                          >
-                            {row.getVisibleCells().map((cell) => (
-                              <td
-                                key={cell.id}
-                                className={`${cell.column.id === "expand" ? "w-9 px-2" : "px-3"} py-2`}
-                              >
-                                {flexRender(
-                                  cell.column.columnDef.cell,
-                                  cell.getContext()
-                                )}
-                              </td>
-                            ))}
-                          </tr>
-                          <ExpandableRow isOpen={isExpanded} colSpan={columns.length}>
-                            <CentroCostoPreviewPanel
-                              centro={row.original}
-                              onFilterToCentro={onFilterToCentroDetail}
-                            />
-                          </ExpandableRow>
-                        </React.Fragment>
-                      );
-                    })}
-                  </>
-                ) : (
-                  visibleRows.map((row) => {
-                    const ccKey = `${row.original.codigo_centro_costo}::${row.original.nombre_centro_costo}`;
-                    const isExpanded = Boolean(expandedMap[ccKey]);
-                    const isUnclassified = row.original.nombre_centro_costo
-                      .toUpperCase()
-                      .includes("SIN CENTRO");
-                    const isCriticalRow =
-                      !isUnclassified && row.original.participacion_pct >= 25;
-                    const leftBorderCls = isUnclassified
-                      ? "border-l-[3px] border-l-[#D97706]"
-                      : isCriticalRow
-                      ? "border-l-[3px] border-l-[#DC2626]"
-                      : "border-l-[3px] border-l-[var(--accent-primary)]/40";
-                    return (
-                      <React.Fragment key={row.id}>
-                        <tr
-                          className={`h-[42px] transition-colors duration-150 ${leftBorderCls} ${
-                            isExpanded
-                              ? "bg-[var(--bg-surface-1)]/70"
-                              : "hover:bg-[var(--bg-surface-1)]/50"
-                          }`}
-                        >
-                          {row.getVisibleCells().map((cell) => (
-                            <td
-                              key={cell.id}
-                              className={`${cell.column.id === "expand" ? "w-9 px-2" : "px-3"} py-2`}
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext()
-                              )}
-                            </td>
-                          ))}
-                        </tr>
-                        <ExpandableRow isOpen={isExpanded} colSpan={columns.length}>
-                          <CentroCostoPreviewPanel
-                            centro={row.original}
-                            onFilterToCentro={onFilterToCentroDetail}
-                          />
-                        </ExpandableRow>
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-
-              {/* Fixed TOTAL Row */}
-              <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
-                <tr className="border-l-[3px] border-l-transparent">
-                  <td colSpan={3} className="px-3 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
-                    Total ({filteredRows.length} centros)
+        <DataTable
+          label="Centros de costo"
+          table={{
+            ...table,
+            rows: visibleRows,
+            toggleSort: label => { setLocalPage(1); table.toggleSort(label); },
+            changeFilter: (label, value) => { setLocalPage(1); table.changeFilter(label, value); },
+          }}
+          leadingHeader={<th scope="col" className="w-10 px-2"><span className="sr-only">Detalle</span></th>}
+          onClearTableFilters={selectedChartCentro || localSearch.trim() || hideUnclassified || onlyPareto80
+            ? clearLocalFilters : onClearTableFilters}
+          onResetFilters={onResetFilters}
+          footer={
+            <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
+              <tr className="border-l-[3px] border-l-transparent">
+                <td colSpan={3} className="px-3 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
+                  Total ({filteredRows.length} centros)
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                  {formatInt(filteredTotals.glosas)}
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                  —
+                </td>
+                <td
+                  title={formatCop(filteredTotals.valor)}
+                  className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--accent-primary)]"
+                >
+                  {formatCopCompact(filteredTotals.valor)}
+                </td>
+                <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                  {hasLocalFilters ? "—" : formatPct(filteredTotals.pct)}
+                </td>
+              </tr>
+            </tfoot>
+          }
+        >
+          {(row) => {
+            const key = centroKey(row);
+            const expanded = Boolean(expandedMap[key]);
+            const toggle = () => setExpandedMap(prev => ({ ...prev, [key]: !prev[key] }));
+            const border = row.nombre_centro_costo.toUpperCase().includes("SIN CENTRO")
+              ? "border-l-[#D97706]"
+              : row.participacion_pct >= 25 ? "border-l-[#DC2626]" : "border-l-[var(--accent-primary)]/40";
+            return (
+              <React.Fragment key={key}>
+                <tr className={`h-[42px] border-l-[3px] transition-colors duration-150 ${border} ${expanded ? "bg-[var(--bg-surface-1)]/70" : "hover:bg-[var(--bg-surface-1)]/50"}`}>
+                  <td className="px-2 py-2">
+                    <ExpandToggleButton expanded={expanded} onToggle={toggle} label={`Ver detalle de ${row.nombre_centro_costo}`} />
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                    {formatInt(filteredTotals.glosas)}
+                  <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-muted)]">{row.codigo_centro_costo}</td>
+                  <td className="px-3 py-2">
+                    <button type="button" aria-expanded={expanded} onClick={toggle} className="focus-ring-clinical text-left font-medium text-[var(--text-primary)] hover:text-[#188DCC]">
+                      {row.nombre_centro_costo}
+                    </button>
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                    —
+                  <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]">{formatInt(row.cantidad_glosas)}</td>
+                  <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]">{formatInt(row.facturas_afectadas)}</td>
+                  <td title={formatCop(row.total_valor_glosado)} className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                    {formatCopCompact(row.total_valor_glosado)}
                   </td>
-                  <td
-                    title={formatCop(filteredTotals.valor)}
-                    className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--accent-primary)]"
-                  >
-                    {formatCopCompact(filteredTotals.valor)}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                    {hasLocalFilters ? "—" : formatPct(filteredTotals.pct)}
-                  </td>
+                  <td className="px-3 py-2"><DataBarCell percentage={row.participacion_pct} /></td>
                 </tr>
-              </tfoot>
-            </table>
-          )}
-        </div>
+                <ExpandableRow isOpen={expanded} colSpan={columns.length + 1}>
+                  <CentroCostoPreviewPanel centro={row} onFilterToCentro={onFilterToCentroDetail} />
+                </ExpandableRow>
+              </React.Fragment>
+            );
+          }}
+        </DataTable>
 
         {/* Clean Right-Aligned Pagination */}
         {tableRows.length > 0 && (
@@ -904,7 +733,7 @@ export function CentrosCostoScreen({
                   type="button"
                   disabled={safeLocalPage <= 1}
                   onClick={() => setLocalPage((p) => Math.max(1, p - 1))}
-                  className="h-7 rounded-md border border-[var(--border-default)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-1)] disabled:opacity-40"
+                  className="focus-ring-clinical h-7 rounded-md border border-[var(--border-default)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-1)] disabled:opacity-40"
                 >
                   Ant.
                 </button>
@@ -915,7 +744,7 @@ export function CentrosCostoScreen({
                   type="button"
                   disabled={safeLocalPage >= totalLocalPages}
                   onClick={() => setLocalPage((p) => Math.min(totalLocalPages, p + 1))}
-                  className="h-7 rounded-md border border-[var(--border-default)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-1)] disabled:opacity-40"
+                  className="focus-ring-clinical h-7 rounded-md border border-[var(--border-default)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-1)] disabled:opacity-40"
                 >
                   Sig.
                 </button>

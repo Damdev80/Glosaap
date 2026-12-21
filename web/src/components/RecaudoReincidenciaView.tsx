@@ -1,14 +1,13 @@
 "use client";
 
+import { StateMessage } from "@/components/ui/StateMessage";
 import React, { useEffect, useState } from "react";
 import {
-  AlertTriangle,
   Banknote,
   CalendarClock,
   CheckCircle2,
   Coins,
   Plus,
-  RefreshCw,
   Repeat,
   Trash2,
 } from "lucide-react";
@@ -24,6 +23,7 @@ interface RecaudoReincidenciaViewProps {
   data: RecaudoReincidenciaResponse | null;
   loading: boolean;
   error: string | null;
+  sqlDown: boolean;
   onRetry: () => void;
 }
 
@@ -47,6 +47,7 @@ export function RecaudoReincidenciaView({
   data,
   loading,
   error,
+  sqlDown,
   onRetry,
 }: RecaudoReincidenciaViewProps) {
   const [subTab, setSubTab] = useState<SubTab>("recaudo");
@@ -168,7 +169,7 @@ export function RecaudoReincidenciaView({
     setSubTab("compromisos");
   };
 
-  if (loading && !data) {
+  if ((!data && !error) || (loading && data?.connected === false)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -184,24 +185,14 @@ export function RecaudoReincidenciaView({
     );
   }
 
-  if (error) {
+  if (error || data?.connected === false) {
     return (
-      <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-200">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>Error consultando Recaudo y Reincidencia: {error}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500/15"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Reintentar
-          </button>
-        </div>
-      </div>
+      <StateMessage
+        variant="error"
+        sqlDown={sqlDown || (!error && data?.connected === false)}
+        message={error || data?.error || "No se pudo completar la consulta."}
+        onRetry={onRetry}
+      />
     );
   }
 
@@ -315,7 +306,7 @@ export function RecaudoReincidenciaView({
                   {(data?.recaudo?.por_entidad ?? []).length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                        No hay movimientos de recaudo para facturas objetadas en el periodo.
+                        <StateMessage variant="empty" title="Sin movimientos de recaudo en el periodo" />
                       </td>
                     </tr>
                   ) : (
@@ -415,7 +406,7 @@ export function RecaudoReincidenciaView({
                 {(data?.reincidencia ?? []).length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                      No se detectaron causales reincidentes en el periodo seleccionado.
+                      <StateMessage variant="empty" title="Sin causales reincidentes en el periodo" />
                     </td>
                   </tr>
                 ) : (
@@ -517,7 +508,7 @@ export function RecaudoReincidenciaView({
               className="mt-2.5 h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] px-3 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             {formError && (
-              <p className="mt-2 text-xs text-rose-500">{formError}</p>
+              <p role="alert" className="mt-2 text-xs text-rose-500">{formError}</p>
             )}
           </form>
 
@@ -543,7 +534,7 @@ export function RecaudoReincidenciaView({
                   {compromisos.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                        No hay compromisos registrados aun. Crea uno desde el formulario o desde Reincidencia DGH.
+                        <StateMessage variant="empty" title="Sin compromisos registrados" message="Crea uno desde el formulario o desde Reincidencia DGH." />
                       </td>
                     </tr>
                   ) : (

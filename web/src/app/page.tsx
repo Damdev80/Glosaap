@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { StateMessage } from "@/components/ui/StateMessage";
 import type {
   AnalyticsOverviewResponse,
   DevolucionesResponse,
@@ -35,7 +35,7 @@ import { AppTopBar } from "@/components/shell/AppTopBar";
 import { ExportToasts, ShortcutsDialog } from "@/components/shell/Overlays";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import { buildQueryParams, SQL_DOWN_TITLE } from "@/hooks/requestUtils";
+import { buildQueryParams } from "@/hooks/requestUtils";
 import { DEFAULT_LOCAL_FILTERS, DEFAULT_QUERY } from "@/hooks/reportConstants";
 import { useReportData } from "@/hooks/useReportData";
 import { useSectionData } from "@/hooks/useSectionData";
@@ -84,6 +84,7 @@ export default function HomePage() {
     data: analytics,
     loading: analyticsLoading,
     error: analyticsError,
+    sqlDown: analyticsSqlDown,
     fetchData: fetchAnalytics,
     abortIfPending: abortAnalytics,
   } = useSectionData<AnalyticsOverviewResponse, string>(
@@ -95,6 +96,7 @@ export default function HomePage() {
     data: inventarioData,
     loading: inventarioLoading,
     error: inventarioError,
+    sqlDown: inventarioSqlDown,
     fetchData: fetchInventarioGestion,
     abortIfPending: abortInventario,
   } = useSectionData<InventarioGestionResponse, ReportQueryState>(
@@ -106,6 +108,7 @@ export default function HomePage() {
     data: recaudoData,
     loading: recaudoLoading,
     error: recaudoError,
+    sqlDown: recaudoSqlDown,
     fetchData: fetchRecaudoReincidencia,
     abortIfPending: abortRecaudo,
   } = useSectionData<RecaudoReincidenciaResponse, ReportQueryState>(
@@ -117,6 +120,7 @@ export default function HomePage() {
     data: devolucionesData,
     loading: devolucionesLoading,
     error: devolucionesError,
+    sqlDown: devolucionesSqlDown,
     fetchData: fetchDevoluciones,
     abortIfPending: abortDevoluciones,
   } = useSectionData<DevolucionesResponse, ReportQueryState>(
@@ -279,6 +283,16 @@ export default function HomePage() {
     void fetchReport(nextQuery, DEFAULT_LOCAL_FILTERS, 1, pageSize);
   };
 
+  const hasTableFilters =
+    localFilters.search.trim() !== "" ||
+    localFilters.estado !== "TODOS" ||
+    localFilters.tipo_servicio !== "TODOS" ||
+    localFilters.motivo_general !== "TODOS";
+  const clearTableFilters = hasTableFilters
+    ? () => handleLocalFiltersChange(DEFAULT_LOCAL_FILTERS)
+    : undefined;
+  const clearEntity = query.entidad_filter !== "TODAS" ? handleResetAll : undefined;
+
   const handleApplyPreset = (preset: SavedFilterView) => {
     const nextQuery = { ...query, ...preset.query };
     const nextLocal = { ...localFilters, ...preset.localFilters };
@@ -399,35 +413,13 @@ export default function HomePage() {
                 onResetAll={handleResetAll}
               />
 
-              {/* Error State with Retry */}
               {reportError && (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-4 py-3 text-xs text-[var(--sev-critical-fg)]"
-                >
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      {reportSqlDown ? (
-                        <>
-                          <strong>{SQL_DOWN_TITLE}.</strong> {reportError}
-                        </>
-                      ) : (
-                        <>
-                          <strong>No se pudo consultar el reporte:</strong> {reportError}
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void fetchReport(query, localFilters, page, pageSize)}
-                    className="focus-ring-clinical inline-flex items-center gap-1 rounded-xl border border-[var(--sev-critical-border)] bg-[var(--bg-canvas)] px-3 py-1 font-bold text-[var(--sev-critical-fg)] hover:opacity-90"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Reintentar
-                  </button>
-                </div>
+                <StateMessage
+                  variant="error"
+                  sqlDown={reportSqlDown}
+                  message={reportError}
+                  onRetry={refreshActiveSection}
+                />
               )}
 
               {/* Content or Shape-Accurate Skeletons */}
@@ -438,7 +430,7 @@ export default function HomePage() {
                   <ParetoChartSkeleton />
                   <TableRowsSkeleton rows={7} />
                 </div>
-              ) : report ? (
+              ) : report && !reportError ? (
                 tableTab === "centros" ? (
                   <CentrosCostoScreen
                     report={report}
@@ -450,7 +442,9 @@ export default function HomePage() {
                       setTableTab("detalle");
                       handleLocalFiltersChange({ search: centroNombre });
                     }}
-                    onResetFilters={handleResetAll}
+                    onResetFilters={clearEntity}
+                    onClearTableFilters={clearTableFilters}
+                    onDevoluciones={() => setActiveSection("devoluciones")}
                   />
                 ) : (
                   <div className="flex min-h-[420px] flex-col">
@@ -458,6 +452,8 @@ export default function HomePage() {
                       report={report}
                       activeTab={tableTab}
                       filters={localFilters}
+                      onResetFilters={clearEntity}
+                      onClearTableFilters={clearTableFilters}
                       onQuickPeriodicity={(period) =>
                         handleQueryChange({ periodicity: period })
                       }
@@ -468,7 +464,7 @@ export default function HomePage() {
             </div>
 
             {/* Bottom Pagination Footer for Detalle */}
-            {report && tableTab === "detalle" && (
+            {report && !reportError && tableTab === "detalle" && (
               <PaginationFooter
                 page={report.registros_page.page}
                 pageSize={pageSize}
@@ -492,7 +488,8 @@ export default function HomePage() {
               data={devolucionesData}
               loading={devolucionesLoading}
               error={devolucionesError}
-              onRetry={() => void fetchDevoluciones(query)}
+              sqlDown={devolucionesSqlDown}
+              onRetry={refreshActiveSection}
             />
           </div>
         ) : activeSection === "inventario" ? (
@@ -501,7 +498,8 @@ export default function HomePage() {
               data={inventarioData}
               loading={inventarioLoading}
               error={inventarioError}
-              onRetry={() => void fetchInventarioGestion(query)}
+              sqlDown={inventarioSqlDown}
+              onRetry={refreshActiveSection}
             />
           </div>
         ) : activeSection === "recaudo" ? (
@@ -510,19 +508,19 @@ export default function HomePage() {
               data={recaudoData}
               loading={recaudoLoading}
               error={recaudoError}
-              onRetry={() => void fetchRecaudoReincidencia(query)}
+              sqlDown={recaudoSqlDown}
+              onRetry={refreshActiveSection}
             />
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col p-5 lg:p-6">
             {analyticsError && (
-              <div
-                role="alert"
-                className="mb-3 flex items-center gap-2 rounded-2xl border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-4 py-3 text-xs text-[var(--sev-critical-fg)]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{analyticsError}</span>
-              </div>
+              <StateMessage
+                variant="error"
+                sqlDown={analyticsSqlDown}
+                message={analyticsError}
+                onRetry={refreshActiveSection}
+              />
             )}
             <AnalyticsSection
               mode={activeSection}

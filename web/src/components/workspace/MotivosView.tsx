@@ -1,5 +1,7 @@
 "use client";
 
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
+import { StateMessage } from "@/components/ui/StateMessage";
 import React, { useMemo, useState } from "react";
 import { PieChart as PieIcon, Table2 } from "lucide-react";
 import {
@@ -9,14 +11,24 @@ import {
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
 } from "recharts";
-import type { GlosasReportResponse, LocalTableFilters } from "@/lib/types";
+import type { GlosasReportResponse, LocalTableFilters, ResumenMotivoGeneral } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { MOTIVO_HEX } from "@/lib/badges";
 import { SeverityChip } from "@/components/ui/SeverityChip";
 import { DataBarCell } from "@/components/ui/DataBarCell";
-import { NO_SUM } from "@/components/workspace/shared";
+import { NO_SUM, type EmptyActions } from "@/components/workspace/shared";
 
 type MotivosViewMode = "tabla" | "torta";
+
+const columns: TableColumn<ResumenMotivoGeneral>[] = [
+  { label: "Código", value: r => r.codigo_motivo },
+  { label: "Motivo general", value: r => r.motivo_general },
+  { label: "Categoría causal", value: r => (r.categoria_causal ?? "Administrativa") },
+  { label: "Glosas", value: r => r.cantidad_glosas, right: true },
+  { label: "Facturas", value: r => r.facturas_afectadas, right: true },
+  { label: "Total glosado", value: r => r.total_valor_glosado, right: true },
+  { label: "Participación", value: r => r.participacion_pct },
+];
 
 // State lives in the container (via this hook) so it survives tab switches.
 export function useMotivosState(report: GlosasReportResponse, filters: LocalTableFilters) {
@@ -25,7 +37,7 @@ export function useMotivosState(report: GlosasReportResponse, filters: LocalTabl
 
   const searchLower = filters.search.trim().toLowerCase();
 
-  const motivosFiltered = useMemo(() => {
+  const baseRows = useMemo(() => {
     return report.resumen_top_motivos.filter((row) => {
       if (
         filters.motivo_general !== "TODOS" &&
@@ -46,7 +58,8 @@ export function useMotivosState(report: GlosasReportResponse, filters: LocalTabl
     });
   }, [report.resumen_top_motivos, filters.motivo_general, motivoCatFilter, searchLower]);
 
-  const motivosFiltersActive =
+  const table = useTableRows(baseRows, columns, "Total glosado");
+  const motivosFiltersActive = table.hasFilters ||
     motivoCatFilter !== "TODOS" ||
     filters.motivo_general !== "TODOS" ||
     searchLower !== "";
@@ -56,26 +69,31 @@ export function useMotivosState(report: GlosasReportResponse, filters: LocalTabl
     setMotivosView,
     motivoCatFilter,
     setMotivoCatFilter,
-    motivosFiltered,
+    table,
+    motivosFiltered: table.rows,
     motivosFiltersActive,
   };
 }
 
 export type MotivosState = ReturnType<typeof useMotivosState>;
 
-interface MotivosViewProps {
+interface MotivosViewProps extends EmptyActions {
   state: MotivosState;
 }
 
-export function MotivosView({ state }: MotivosViewProps) {
+export function MotivosView({ state, onClearTableFilters, onResetFilters }: MotivosViewProps) {
   const {
     motivosView,
     setMotivosView,
     motivoCatFilter,
     setMotivoCatFilter,
+    table,
     motivosFiltered,
     motivosFiltersActive,
   } = state;
+  const clearFilters = motivoCatFilter !== "TODOS"
+    ? () => { setMotivoCatFilter("TODOS"); }
+    : onClearTableFilters;
 
   return (
     <div className="space-y-3">
@@ -128,9 +146,11 @@ export function MotivosView({ state }: MotivosViewProps) {
         <div className="grid grid-cols-1 items-center gap-6 p-4 lg:grid-cols-12">
           <div className="h-[300px] w-full lg:col-span-6">
             {motivosFiltered.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
-                Sin datos para graficar
-              </div>
+              <StateMessage
+                variant="empty"
+                onClearTableFilters={table.hasFilters ? table.clearFilters : clearFilters}
+                onResetFilters={onResetFilters}
+              />
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <RechartsPieChart>
@@ -203,52 +223,12 @@ export function MotivosView({ state }: MotivosViewProps) {
           </div>
         </div>
       ) : (
-        <table className="w-full border-collapse text-left text-xs">
-          <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
-            <tr className="border-b border-[var(--border-subtle)]">
-              <th className="px-4 py-2.5">Código</th>
-              <th className="px-4 py-2.5">Motivo General</th>
-              <th className="px-4 py-2.5">Categoría Causal</th>
-              <th className="px-4 py-2.5 text-right">Glosas</th>
-              <th className="px-4 py-2.5 text-right">Facturas</th>
-              <th className="px-4 py-2.5 text-right">Total Glosado</th>
-              <th className="px-4 py-2.5">Participación</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-subtle)]">
-            {motivosFiltered.map((row) => (
-              <tr
-                key={row.codigo_motivo}
-                className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
-              >
-                <td className="px-4 py-2.5">
-                  <SeverityChip variant="motivo" value={row.codigo_motivo} />
-                </td>
-                <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
-                  {row.motivo_general}
-                </td>
-                <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-                  {row.categoria_causal || "Administrativa"}
-                </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                  {formatInt(row.cantidad_glosas)}
-                </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                  {formatInt(row.facturas_afectadas)}
-                </td>
-                <td
-                  title={formatCop(row.total_valor_glosado)}
-                  className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
-                >
-                  {formatCopCompact(row.total_valor_glosado)}
-                </td>
-                <td className="px-4 py-2.5">
-                  <DataBarCell percentage={row.participacion_pct} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          {motivosFiltered.length > 0 && (
+        <DataTable
+          label="Motivos"
+          table={table}
+          onClearTableFilters={clearFilters}
+          onResetFilters={onResetFilters}
+          footer={
             <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
               <tr>
                 <td colSpan={3} className="px-4 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
@@ -270,8 +250,40 @@ export function MotivosView({ state }: MotivosViewProps) {
                 </td>
               </tr>
             </tfoot>
+          }
+        >
+          {(row) => (
+            <tr
+              key={row.codigo_motivo}
+              className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
+            >
+              <td className="px-4 py-2.5">
+                <SeverityChip variant="motivo" value={row.codigo_motivo} />
+              </td>
+              <td className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+                {row.motivo_general}
+              </td>
+              <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                {row.categoria_causal || "Administrativa"}
+              </td>
+              <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                {formatInt(row.cantidad_glosas)}
+              </td>
+              <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                {formatInt(row.facturas_afectadas)}
+              </td>
+              <td
+                title={formatCop(row.total_valor_glosado)}
+                className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+              >
+                {formatCopCompact(row.total_valor_glosado)}
+              </td>
+              <td className="px-4 py-2.5">
+                <DataBarCell percentage={row.participacion_pct} />
+              </td>
+            </tr>
           )}
-        </table>
+        </DataTable>
       )}
     </div>
   );
