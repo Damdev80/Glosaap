@@ -49,8 +49,40 @@ import {
   TableRowsSkeleton,
 } from "@/components/ui/SkeletonLoaders";
 import { TRANSITION_FAST, usePrefersReducedMotion } from "@/lib/motion";
+import { ApiRequestError, fetchBlob, fetchJson, isAbortError } from "@/lib/api";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
 import type { LocalTableFilters } from "@/components/ReportTablesPanel";
+
+const SEARCH_DEBOUNCE_MS = 300;
+const SQL_DOWN_TITLE = "No hay conexión con la base de datos DGH";
+
+interface DescribedError {
+  message: string;
+  sqlDown: boolean;
+}
+
+function describeError(err: unknown, fallback: string): DescribedError {
+  if (err instanceof ApiRequestError) {
+    return { message: err.message, sqlDown: err.status === 503 };
+  }
+  return { message: err instanceof Error ? err.message : fallback, sqlDown: false };
+}
+
+function sectionErrorText(err: unknown, fallback: string): { text: string; sqlDown: boolean } {
+  const d = describeError(err, fallback);
+  return {
+    text: d.sqlDown ? `${SQL_DOWN_TITLE}: ${d.message}` : d.message,
+    sqlDown: d.sqlDown,
+  };
+}
+
+// Aborts the previous request stored in the ref and returns a fresh controller.
+function beginRequest(ref: React.MutableRefObject<AbortController | null>): AbortController {
+  ref.current?.abort();
+  const controller = new AbortController();
+  ref.current = controller;
+  return controller;
+}
 
 const DEFAULT_QUERY: ReportQueryState = {
   periodicity: "MENSUAL",
@@ -158,6 +190,7 @@ export default function HomePage() {
   const [report, setReport] = useState<GlosasReportResponse | null>(null);
   const [reportLoading, setReportLoading] = useState(true);
   const [reportError, setReportError] = useState<string | null>(null);
+  const [reportSqlDown, setReportSqlDown] = useState(false);
 
   const [query, setQuery] = useState<ReportQueryState>(DEFAULT_QUERY);
   const [localFilters, setLocalFilters] = useState<LocalTableFilters>(
@@ -169,6 +202,7 @@ export default function HomePage() {
   const [analytics, setAnalytics] = useState<AnalyticsOverviewResponse | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsDays, setAnalyticsDays] = useState("30");
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
   const [inventarioData, setInventarioData] =
     useState<InventarioGestionResponse | null>(null);
@@ -188,20 +222,95 @@ export default function HomePage() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [hydratedUrl, setHydratedUrl] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // One AbortController per request type
+  const healthAbortRef = useRef<AbortController | null>(null);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const analyticsAbortRef = useRef<AbortController | null>(null);
+  const inventarioAbortRef = useRef<AbortController | null>(null);
+  const recaudoAbortRef = useRef<AbortController | null>(null);
+  const devolucionesAbortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelSearchDebounce = useCallback(() => {
+    if (searchTimerRef.current !== null) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+  }, []);
+
+  const abortAllRequests = useCallback(() => {
+    cancelSearchDebounce();
+    for (const ref of [
+      healthAbortRef,
+      reportAbortRef,
+      analyticsAbortRef,
+      inventarioAbortRef,
+      recaudoAbortRef,
+      devolucionesAbortRef,
+      exportAbortRef,
+    ]) {
+      ref.current?.abort();
+      ref.current = null;
+    }
+  }, [cancelSearchDebounce]);
+
+  // Abort everything on unmount
+  useEffect(() => {
+    return () => abortAllRequests();
+  }, [abortAllRequests]);
+
+  // Leaving a section aborts that section's in-flight request (report is shared, kept)
+  useEffect(() => {
+    const stale: Array<[
+      NavSectionKey[],
+      React.MutableRefObject<AbortController | null>,
+      (v: boolean) => void,
+    ]> = [
+      [["devoluciones"], devolucionesAbortRef, setDevolucionesLoading],
+      [["inventario"], inventarioAbortRef, setInventarioLoading],
+      [["recaudo"], recaudoAbortRef, setRecaudoLoading],
+      [["trazabilidad", "telemetria"], analyticsAbortRef, setAnalyticsLoading],
+    ];
+    for (const [sections, ref, setLoading] of stale) {
+      if (!sections.includes(activeSection) && ref.current) {
+        ref.current.abort();
+        ref.current = null;
+        setLoading(false);
+      }
+    }
+  }, [activeSection]);
+
+  // Close export popover when clicking outside
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [exportMenuOpen]);
 
   const fetchHealth = useCallback(async () => {
+    const controller = beginRequest(healthAbortRef);
     try {
-      const resp = await fetch("/api/v1/health", { cache: "no-store" });
-      if (resp.ok) {
-        const json = (await resp.json()) as HealthStatus;
-        setHealth(json);
-      }
-    } catch {
-      // ignore background health failure
+      const json = await fetchJson<HealthStatus>("/api/v1/health", {
+        signal: controller.signal,
+      });
+      setHealth(json);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      // Unknown health is surfaced by the sidebar as "no status"
+      setHealth(null);
     }
   }, []);
 
@@ -210,10 +319,14 @@ export default function HomePage() {
       targetQuery: ReportQueryState,
       targetLocal: LocalTableFilters,
       targetPage: number,
-      targetPageSize: number
+      targetPageSize: number,
+      refresh = false
     ) => {
+      cancelSearchDebounce();
+      const controller = beginRequest(reportAbortRef);
       setReportLoading(true);
       setReportError(null);
+      setReportSqlDown(false);
       try {
         const params = new URLSearchParams();
         params.set("periodicity", targetQuery.periodicity);
@@ -242,14 +355,12 @@ export default function HomePage() {
           params.set("motivo_general", targetLocal.motivo_general);
         }
 
-        const resp = await fetch(`/api/v1/glosas/report?${params.toString()}`, {
-          cache: "no-store",
-        });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data?.detail || data?.error || `HTTP ${resp.status}`);
-        }
-        const reportPayload = data as GlosasReportResponse;
+        if (refresh) params.set("refresh", "1");
+
+        const reportPayload = await fetchJson<GlosasReportResponse>(
+          `/api/v1/glosas/report?${params.toString()}`,
+          { signal: controller.signal }
+        );
         setReport(reportPayload);
 
         if (targetQuery.periodicity !== "PERSONALIZADO") {
@@ -260,30 +371,39 @@ export default function HomePage() {
           }));
         }
       } catch (err) {
-        setReportError(
-          err instanceof Error ? err.message : "Error cargando informe de glosas"
-        );
+        if (isAbortError(err)) return;
+        const d = describeError(err, "Error cargando informe de glosas");
+        setReportError(d.message);
+        setReportSqlDown(d.sqlDown);
+        // Never keep stale/zeroed KPIs when the database is unreachable
+        if (d.sqlDown) setReport(null);
       } finally {
-        setReportLoading(false);
+        if (reportAbortRef.current === controller) setReportLoading(false);
       }
     },
-    []
+    [cancelSearchDebounce]
   );
 
-  const fetchAnalytics = useCallback(async (days: string) => {
+  const fetchAnalytics = useCallback(async (days: string, refresh = false) => {
+    const controller = beginRequest(analyticsAbortRef);
     setAnalyticsLoading(true);
+    setAnalyticsError(null);
     try {
-      const resp = await fetch(`/api/v1/analytics/overview?days=${days}`, {
-        cache: "no-store",
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as AnalyticsOverviewResponse;
-        setAnalytics(json);
-      }
-    } catch {
-      // handled gracefully by AnalyticsSection
+      const params = new URLSearchParams();
+      params.set("days", days);
+      if (refresh) params.set("refresh", "1");
+      const json = await fetchJson<AnalyticsOverviewResponse>(
+        `/api/v1/analytics/overview?${params.toString()}`,
+        { signal: controller.signal }
+      );
+      setAnalytics(json);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      const d = sectionErrorText(err, "Error cargando telemetría");
+      setAnalyticsError(d.text);
+      if (d.sqlDown) setAnalytics(null);
     } finally {
-      setAnalyticsLoading(false);
+      if (analyticsAbortRef.current === controller) setAnalyticsLoading(false);
     }
   }, []);
 
@@ -336,7 +456,8 @@ export default function HomePage() {
     }
   }, [activeSection, analyticsDays, fetchAnalytics, hydratedUrl]);
 
-  const fetchInventarioGestion = useCallback(async (targetQuery: ReportQueryState) => {
+  const fetchInventarioGestion = useCallback(async (targetQuery: ReportQueryState, refresh = false) => {
+    const controller = beginRequest(inventarioAbortRef);
     setInventarioLoading(true);
     setInventarioError(null);
     try {
@@ -351,21 +472,19 @@ export default function HomePage() {
       if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
         params.set("fecha_hasta", targetQuery.fecha_hasta);
       }
-      const resp = await fetch(`/api/v1/glosas/inventario-gestion?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!resp.ok) {
-        throw new Error(`Error HTTP ${resp.status}`);
-      }
-      const json = (await resp.json()) as InventarioGestionResponse;
-      if (json.connected === false && json.error) {
-        throw new Error(json.error);
-      }
+      if (refresh) params.set("refresh", "1");
+      const json = await fetchJson<InventarioGestionResponse>(
+        `/api/v1/glosas/inventario-gestion?${params.toString()}`,
+        { signal: controller.signal }
+      );
       setInventarioData(json);
     } catch (err) {
-      setInventarioError(err instanceof Error ? err.message : "Error cargando inventario");
+      if (isAbortError(err)) return;
+      const d = sectionErrorText(err, "Error cargando inventario");
+      setInventarioError(d.text);
+      if (d.sqlDown) setInventarioData(null);
     } finally {
-      setInventarioLoading(false);
+      if (inventarioAbortRef.current === controller) setInventarioLoading(false);
     }
   }, []);
 
@@ -376,7 +495,8 @@ export default function HomePage() {
     }
   }, [activeSection, fetchInventarioGestion, hydratedUrl, query]);
 
-  const fetchRecaudoReincidencia = useCallback(async (targetQuery: ReportQueryState) => {
+  const fetchRecaudoReincidencia = useCallback(async (targetQuery: ReportQueryState, refresh = false) => {
+    const controller = beginRequest(recaudoAbortRef);
     setRecaudoLoading(true);
     setRecaudoError(null);
     try {
@@ -391,21 +511,19 @@ export default function HomePage() {
       if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
         params.set("fecha_hasta", targetQuery.fecha_hasta);
       }
-      const resp = await fetch(`/api/v1/glosas/recaudo-reincidencia?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!resp.ok) {
-        throw new Error(`Error HTTP ${resp.status}`);
-      }
-      const json = (await resp.json()) as RecaudoReincidenciaResponse;
-      if (json.connected === false && json.error) {
-        throw new Error(json.error);
-      }
+      if (refresh) params.set("refresh", "1");
+      const json = await fetchJson<RecaudoReincidenciaResponse>(
+        `/api/v1/glosas/recaudo-reincidencia?${params.toString()}`,
+        { signal: controller.signal }
+      );
       setRecaudoData(json);
     } catch (err) {
-      setRecaudoError(err instanceof Error ? err.message : "Error cargando recaudo");
+      if (isAbortError(err)) return;
+      const d = sectionErrorText(err, "Error cargando recaudo");
+      setRecaudoError(d.text);
+      if (d.sqlDown) setRecaudoData(null);
     } finally {
-      setRecaudoLoading(false);
+      if (recaudoAbortRef.current === controller) setRecaudoLoading(false);
     }
   }, []);
 
@@ -416,7 +534,8 @@ export default function HomePage() {
     }
   }, [activeSection, fetchRecaudoReincidencia, hydratedUrl, query]);
 
-  const fetchDevoluciones = useCallback(async (targetQuery: ReportQueryState) => {
+  const fetchDevoluciones = useCallback(async (targetQuery: ReportQueryState, refresh = false) => {
+    const controller = beginRequest(devolucionesAbortRef);
     setDevolucionesLoading(true);
     setDevolucionesError(null);
     try {
@@ -431,21 +550,19 @@ export default function HomePage() {
       if (targetQuery.fecha_hasta && targetQuery.periodicity === "PERSONALIZADO") {
         params.set("fecha_hasta", targetQuery.fecha_hasta);
       }
-      const resp = await fetch(`/api/v1/glosas/devoluciones?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (!resp.ok) {
-        throw new Error(`Error HTTP ${resp.status}`);
-      }
-      const json = (await resp.json()) as DevolucionesResponse;
-      if (json.connected === false && json.error) {
-        throw new Error(json.error);
-      }
+      if (refresh) params.set("refresh", "1");
+      const json = await fetchJson<DevolucionesResponse>(
+        `/api/v1/glosas/devoluciones?${params.toString()}`,
+        { signal: controller.signal }
+      );
       setDevolucionesData(json);
     } catch (err) {
-      setDevolucionesError(err instanceof Error ? err.message : "Error cargando devoluciones");
+      if (isAbortError(err)) return;
+      const d = sectionErrorText(err, "Error cargando devoluciones");
+      setDevolucionesError(d.text);
+      if (d.sqlDown) setDevolucionesData(null);
     } finally {
-      setDevolucionesLoading(false);
+      if (devolucionesAbortRef.current === controller) setDevolucionesLoading(false);
     }
   }, []);
 
@@ -455,6 +572,48 @@ export default function HomePage() {
       void fetchDevoluciones(query);
     }
   }, [activeSection, fetchDevoluciones, hydratedUrl, query]);
+
+  const refreshActiveSection = useCallback(() => {
+    switch (activeSection) {
+      case "informe":
+        void fetchReport(query, localFilters, page, pageSize, true);
+        break;
+      case "devoluciones":
+        void fetchDevoluciones(query, true);
+        break;
+      case "inventario":
+        void fetchInventarioGestion(query, true);
+        break;
+      case "recaudo":
+        void fetchRecaudoReincidencia(query, true);
+        break;
+      default:
+        void fetchAnalytics(analyticsDays, true);
+    }
+  }, [
+    activeSection,
+    analyticsDays,
+    fetchAnalytics,
+    fetchDevoluciones,
+    fetchInventarioGestion,
+    fetchRecaudoReincidencia,
+    fetchReport,
+    localFilters,
+    page,
+    pageSize,
+    query,
+  ]);
+
+  const activeLoading =
+    activeSection === "informe"
+      ? reportLoading
+      : activeSection === "devoluciones"
+      ? devolucionesLoading
+      : activeSection === "inventario"
+      ? inventarioLoading
+      : activeSection === "recaudo"
+      ? recaudoLoading
+      : analyticsLoading;
 
   // Global keyboard shortcuts (Ctrl+K, Alt+1..7, Alt+R, ?)
   useEffect(() => {
@@ -501,7 +660,7 @@ export default function HomePage() {
 
       if (e.altKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
-        void fetchReport(query, localFilters, page, pageSize);
+        refreshActiveSection();
         return;
       }
 
@@ -514,7 +673,7 @@ export default function HomePage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [fetchReport, localFilters, page, pageSize, query]);
+  }, [refreshActiveSection]);
 
   const handleQueryChange = (patch: Partial<ReportQueryState>) => {
     const next = { ...query, ...patch };
@@ -529,7 +688,17 @@ export default function HomePage() {
     const next = { ...localFilters, ...patch };
     setLocalFilters(next);
     setPage(1);
-    void fetchReport(query, next, 1, pageSize);
+    const onlySearch = Object.keys(patch).every((k) => k === "search");
+    if (onlySearch) {
+      // Input updates instantly; only the request waits for the debounce
+      cancelSearchDebounce();
+      searchTimerRef.current = setTimeout(() => {
+        searchTimerRef.current = null;
+        void fetchReport(query, next, 1, pageSize);
+      }, SEARCH_DEBOUNCE_MS);
+    } else {
+      void fetchReport(query, next, 1, pageSize);
+    }
   };
 
   const handleResetAll = () => {
@@ -549,7 +718,7 @@ export default function HomePage() {
     void fetchReport(nextQuery, nextLocal, 1, pageSize);
   };
 
-  const handleExport = (kind: "excel" | "pdf") => {
+  const handleExport = async (kind: "excel" | "pdf") => {
     const params = new URLSearchParams();
     params.set("periodicity", query.periodicity);
     params.set("mode", query.mode);
@@ -562,9 +731,33 @@ export default function HomePage() {
       params.set("fecha_hasta", query.fecha_hasta);
     }
     const label = kind === "excel" ? "Excel (.xlsx)" : "PDF ejecutivo";
+    const controller = beginRequest(exportAbortRef);
+    setExportError(null);
     setExportToast(`Descargando ${label}...`);
-    setTimeout(() => setExportToast(null), 3200);
-    window.location.href = `/api/v1/glosas/export/${kind}?${params.toString()}`;
+    try {
+      const { blob, filename } = await fetchBlob(
+        `/api/v1/glosas/export/${kind}?${params.toString()}`,
+        {
+          signal: controller.signal,
+          defaultFilename: kind === "excel" ? "glosas_reporte.xlsx" : "glosas_resumen.pdf",
+        }
+      );
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setExportToast(`${label} descargado`);
+      setTimeout(() => setExportToast(null), 3200);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setExportToast(null);
+      const d = sectionErrorText(err, "No se pudo exportar");
+      setExportError(`No se pudo exportar: ${d.text}`);
+    }
   };
 
   const activeKey: SidebarActiveKey =
@@ -613,13 +806,7 @@ export default function HomePage() {
           setActiveSection("informe");
           handleLocalFiltersChange({ search: val });
         }}
-        onRefresh={() => {
-          if (activeSection === "informe") {
-            void fetchReport(query, localFilters, page, pageSize);
-          } else {
-            void fetchAnalytics(analyticsDays);
-          }
-        }}
+        onRefresh={refreshActiveSection}
       />
 
       {/* Workspace Main Area */}
@@ -724,26 +911,14 @@ export default function HomePage() {
 
             <button
               type="button"
-              onClick={() => {
-                if (activeSection === "informe") {
-                  void fetchReport(query, localFilters, page, pageSize);
-                } else if (activeSection === "devoluciones") {
-                  void fetchDevoluciones(query);
-                } else if (activeSection === "inventario") {
-                  void fetchInventarioGestion(query);
-                } else if (activeSection === "recaudo") {
-                  void fetchRecaudoReincidencia(query);
-                } else {
-                  void fetchAnalytics(analyticsDays);
-                }
-              }}
+              onClick={refreshActiveSection}
               title="Actualizar datos (Alt+R)"
               aria-label="Actualizar datos"
               className="focus-ring-clinical inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent-primary)]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
-                  (activeSection === "informe" ? reportLoading : analyticsLoading)
+                  activeLoading
                     ? "animate-spin text-[var(--accent-primary)]"
                     : ""
                 }`}
@@ -752,7 +927,7 @@ export default function HomePage() {
             </button>
 
             {activeSection === "informe" && (
-              <div className="relative">
+              <div ref={exportMenuRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setExportMenuOpen((p) => !p)}
@@ -778,7 +953,7 @@ export default function HomePage() {
                         type="button"
                         onClick={() => {
                           setExportMenuOpen(false);
-                          handleExport("excel");
+                          void handleExport("excel");
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
                       >
@@ -789,7 +964,7 @@ export default function HomePage() {
                         type="button"
                         onClick={() => {
                           setExportMenuOpen(false);
-                          handleExport("pdf");
+                          void handleExport("pdf");
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
                       >
@@ -836,7 +1011,15 @@ export default function HomePage() {
                   <div className="flex items-center gap-2">
                     <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
-                      <strong>No se pudo consultar el reporte:</strong> {reportError}
+                      {reportSqlDown ? (
+                        <>
+                          <strong>{SQL_DOWN_TITLE}.</strong> {reportError}
+                        </>
+                      ) : (
+                        <>
+                          <strong>No se pudo consultar el reporte:</strong> {reportError}
+                        </>
+                      )}
                     </span>
                   </div>
                   <button
@@ -935,13 +1118,22 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col p-5 lg:p-6">
+            {analyticsError && (
+              <div
+                role="alert"
+                className="mb-3 flex items-center gap-2 rounded-2xl border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-4 py-3 text-xs text-[var(--sev-critical-fg)]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{analyticsError}</span>
+              </div>
+            )}
             <AnalyticsSection
               mode={activeSection}
               data={analytics}
               loading={analyticsLoading}
               days={analyticsDays}
               onDaysChange={(nextDays) => setAnalyticsDays(nextDays)}
-              onRefresh={() => void fetchAnalytics(analyticsDays)}
+              onRefresh={() => void fetchAnalytics(analyticsDays, true)}
             />
           </div>
         )}
@@ -996,6 +1188,32 @@ export default function HomePage() {
               </div>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Export Error Toast */}
+      <AnimatePresence>
+        {exportError && (
+          <motion.div
+            role="alert"
+            initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={TRANSITION_FAST}
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="fixed bottom-4 right-4 z-50 flex max-w-md items-center gap-2 rounded-2xl border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--sev-critical-fg)]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{exportError}</span>
+            <button
+              type="button"
+              onClick={() => setExportError(null)}
+              aria-label="Cerrar aviso"
+              className="focus-ring-clinical rounded-lg p-0.5 hover:opacity-80"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
         )}
       </AnimatePresence>
 

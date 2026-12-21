@@ -99,34 +99,21 @@ export function CentrosCostoScreen({
     return () => mm.revert();
   }, [report.meta.generated_at]);
 
-  // Pareto cumulative % + monthly sparklines per centro de costo
+  // Pareto cumulative % + monthly sparklines per centro de costo (backend serie_mensual)
   const enrichedRows = useMemo<CentroEnrichedRow[]>(() => {
     const pareto = buildParetoSeries(report.resumen_por_centro_costo);
     const paretoLookup = new Map(pareto.map((p) => [p.nombre, p]));
 
     const monthKeys = report.diferencias_mensuales.map((m) => m.mes);
-    const monthlyByCentro = new Map<string, Map<string, number>>();
-    if (monthKeys.length >= 2) {
-      for (const rec of report.registros_page.items) {
-        const ccName = String(rec.centro_costo || "").trim().toUpperCase();
-        const ym = String(rec.fecha_glosa || "").slice(0, 7);
-        if (!ccName || !ym) continue;
-        if (!monthlyByCentro.has(ccName)) {
-          monthlyByCentro.set(ccName, new Map());
-        }
-        const mMap = monthlyByCentro.get(ccName)!;
-        mMap.set(ym, (mMap.get(ym) || 0) + Number(rec.valor_glosado || 0));
-      }
-    }
 
     return report.resumen_por_centro_costo.map((row) => {
       const pInfo = paretoLookup.get(row.nombre_centro_costo);
       const topCon = row.conceptos?.[0];
-      const ccUpper = row.nombre_centro_costo.trim().toUpperCase();
-      const mMap = monthlyByCentro.get(ccUpper);
+      const serie = row.serie_mensual ?? [];
+      const serieByMonth = new Map(serie.map((s) => [s.mes, Number(s.valor || 0)]));
       const sparkline =
-        monthKeys.length >= 2 && mMap
-          ? monthKeys.map((ym) => mMap.get(ym) || 0)
+        monthKeys.length >= 2 && serie.length > 0
+          ? monthKeys.map((ym) => serieByMonth.get(ym) || 0)
           : [];
       const densityVal =
         row.facturas_afectadas > 0 ? row.cantidad_glosas / row.facturas_afectadas : 0;
@@ -408,14 +395,21 @@ export function CentrosCostoScreen({
     return filteredRows.reduce(
       (acc, r) => {
         acc.glosas += r.cantidad_glosas;
-        acc.facturas += r.facturas_afectadas;
         acc.valor += r.total_valor_glosado;
         acc.pct += r.participacion_pct;
         return acc;
       },
-      { glosas: 0, facturas: 0, valor: 0, pct: 0 }
+      { glosas: 0, valor: 0, pct: 0 }
     );
   }, [filteredRows]);
+
+  const hasLocalFilters =
+    selectedChartCentro !== null ||
+    hideUnclassified ||
+    onlyPareto80 ||
+    localSearch.trim() !== "" ||
+    filters.search.trim() !== "" ||
+    filters.motivo_general !== "TODOS";
 
   const deltaValorPct = lastDiff?.variacion_valor_pct ?? null;
   const glosasNetas =
@@ -800,7 +794,6 @@ export function CentrosCostoScreen({
                           <ExpandableRow isOpen={isExpanded} colSpan={columns.length}>
                             <CentroCostoPreviewPanel
                               centro={row.original}
-                              registros={report.registros_page.items}
                               onFilterToCentro={onFilterToCentroDetail}
                             />
                           </ExpandableRow>
@@ -846,7 +839,6 @@ export function CentrosCostoScreen({
                         <ExpandableRow isOpen={isExpanded} colSpan={columns.length}>
                           <CentroCostoPreviewPanel
                             centro={row.original}
-                            registros={report.registros_page.items}
                             onFilterToCentro={onFilterToCentroDetail}
                           />
                         </ExpandableRow>
@@ -866,7 +858,7 @@ export function CentrosCostoScreen({
                     {formatInt(filteredTotals.glosas)}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                    {formatInt(filteredTotals.facturas)}
+                    —
                   </td>
                   <td
                     title={formatCop(filteredTotals.valor)}
@@ -875,7 +867,7 @@ export function CentrosCostoScreen({
                     {formatCopCompact(filteredTotals.valor)}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                    {formatPct(filteredTotals.pct)}
+                    {hasLocalFilters ? "—" : formatPct(filteredTotals.pct)}
                   </td>
                 </tr>
               </tfoot>

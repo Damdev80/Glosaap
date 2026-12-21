@@ -131,6 +131,21 @@ export interface CentroCostoConceptoItem {
   entidades?: CentroCostoEntidadItem[];
 }
 
+export interface ApiError {
+  code: string;
+  message: string;
+}
+
+export interface CentroCostoSerieMensualItem {
+  mes: string;
+  valor: number;
+}
+
+export interface CentroCostoTopFacturaItem {
+  numero_factura: string;
+  valor: number;
+}
+
 export interface ResumenCentroCosto {
   codigo_centro_costo: string;
   nombre_centro_costo: string;
@@ -138,6 +153,8 @@ export interface ResumenCentroCosto {
   facturas_afectadas: number;
   total_valor_glosado: number;
   participacion_pct: number;
+  serie_mensual?: CentroCostoSerieMensualItem[];
+  top_facturas?: CentroCostoTopFacturaItem[];
   conceptos?: CentroCostoConceptoItem[];
   entidades?: CentroCostoEntidadItem[];
 }

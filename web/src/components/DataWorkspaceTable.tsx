@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CalendarRange, Check, Copy, PieChart as PieIcon, Table2, X } from "lucide-react";
 import {
@@ -44,8 +44,16 @@ interface DataWorkspaceTableProps {
   onQuickPeriodicity?: (periodicity: string) => void;
 }
 
-function rowKey(rec: RegistroGlosa, idx: number): string {
-  return `${rec.id_glosa}-${rec.numero_factura}-${rec.codigo_servicio}-${idx}`;
+function rowKey(rec: RegistroGlosa): string {
+  return [
+    rec.id_glosa,
+    rec.numero_factura,
+    rec.codigo_servicio,
+    rec.codigo_glosa,
+    rec.referencia_glosa_eps,
+    rec.fecha_glosa,
+    rec.valor_glosado,
+  ].join("|");
 }
 
 export function DataWorkspaceTable({
@@ -108,8 +116,23 @@ export function DataWorkspaceTable({
 
   const selectedRecords = useMemo(() => {
     const keySet = new Set(selectedKeys);
-    return items.filter((rec, idx) => keySet.has(rowKey(rec, idx)));
-  }, [items, selectedKeys]);
+    return detalleFiltered.filter((rec) => keySet.has(rowKey(rec)));
+  }, [detalleFiltered, selectedKeys]);
+
+  // Selection never outlives the data / filters it was made on
+  useEffect(() => {
+    setSelectedKeys([]);
+  }, [
+    items,
+    detalleSemaforo,
+    detalleCentro,
+    detalleMotivo,
+    detalleTipoServ,
+    filters.search,
+    filters.estado,
+    filters.tipo_servicio,
+    filters.motivo_general,
+  ]);
 
   const selectedSum = useMemo(
     () =>
@@ -121,14 +144,14 @@ export function DataWorkspaceTable({
   );
 
   const allVisibleSelected =
-    items.length > 0 &&
-    items.every((rec, idx) => selectedKeys.includes(rowKey(rec, idx)));
+    detalleFiltered.length > 0 &&
+    detalleFiltered.every((rec) => selectedKeys.includes(rowKey(rec)));
 
   const toggleAllVisible = () => {
     if (allVisibleSelected) {
       setSelectedKeys([]);
     } else {
-      setSelectedKeys(items.map((rec, idx) => rowKey(rec, idx)));
+      setSelectedKeys(detalleFiltered.map((rec) => rowKey(rec)));
     }
   };
 
@@ -232,6 +255,20 @@ export function DataWorkspaceTable({
       return b.total_valor_glosado - a.total_valor_glosado;
     });
   }, [report.resumen_por_facturador, facturadorSearch, facturadorSort, searchLower]);
+
+  const serviciosFiltersActive =
+    servicioTipo !== "TODOS" ||
+    servicioSoloCum ||
+    filters.tipo_servicio !== "TODOS" ||
+    searchLower !== "";
+  const motivosFiltersActive =
+    motivoCatFilter !== "TODOS" ||
+    filters.motivo_general !== "TODOS" ||
+    searchLower !== "";
+  const conceptosFiltersActive =
+    conceptoClase !== "TODOS" || conceptoMotivo !== "TODOS" || searchLower !== "";
+  const facturadoresFiltersActive = facturadorSearch.trim() !== "" || searchLower !== "";
+  const NO_SUM = "—";
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)]">
@@ -356,8 +393,8 @@ export function DataWorkspaceTable({
                   </td>
                 </tr>
               ) : (
-                detalleFiltered.map((rec, idx) => {
-                  const key = rowKey(rec, idx);
+                detalleFiltered.map((rec) => {
+                  const key = rowKey(rec);
                   const isSelected = selectedKeys.includes(key);
                   return (
                     <tr
@@ -609,13 +646,15 @@ export function DataWorkspaceTable({
                     {formatInt(serviciosFiltered.reduce((a, r) => a + r.cantidad_glosas, 0))}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                    {formatInt(serviciosFiltered.reduce((a, r) => a + r.facturas_afectadas, 0))}
+                    {NO_SUM}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--accent-primary)]">
                     {formatCopCompact(serviciosFiltered.reduce((a, r) => a + r.total_valor_glosado, 0))}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                    {formatPct(serviciosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
+                    {serviciosFiltersActive
+                      ? NO_SUM
+                      : formatPct(serviciosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
                   </td>
                 </tr>
               </tfoot>
@@ -1079,13 +1118,15 @@ export function DataWorkspaceTable({
                         {formatInt(motivosFiltered.reduce((a, r) => a + r.cantidad_glosas, 0))}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                        {formatInt(motivosFiltered.reduce((a, r) => a + r.facturas_afectadas, 0))}
+                        {NO_SUM}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--accent-primary)]">
                         {formatCopCompact(motivosFiltered.reduce((a, r) => a + r.total_valor_glosado, 0))}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                        {formatPct(motivosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
+                        {motivosFiltersActive
+                          ? NO_SUM
+                          : formatPct(motivosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
                       </td>
                     </tr>
                   </tfoot>
@@ -1209,7 +1250,9 @@ export function DataWorkspaceTable({
                     {formatCopCompact(conceptosFiltered.reduce((a, r) => a + r.total_valor_glosado, 0))}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                    {formatPct(conceptosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
+                    {conceptosFiltersActive
+                      ? NO_SUM
+                      : formatPct(conceptosFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
                   </td>
                 </tr>
               </tfoot>
@@ -1296,13 +1339,15 @@ export function DataWorkspaceTable({
                     {formatInt(facturadoresFiltered.reduce((a, r) => a + r.cantidad_items_glosados, 0))}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                    {formatInt(facturadoresFiltered.reduce((a, r) => a + r.facturas_glosadas, 0))}
+                    {NO_SUM}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--accent-primary)]">
                     {formatCopCompact(facturadoresFiltered.reduce((a, r) => a + r.total_valor_glosado, 0))}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--text-secondary)]">
-                    {formatPct(facturadoresFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
+                    {facturadoresFiltersActive
+                      ? NO_SUM
+                      : formatPct(facturadoresFiltered.reduce((a, r) => a + r.participacion_pct, 0))}
                   </td>
                 </tr>
               </tfoot>
