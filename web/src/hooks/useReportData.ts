@@ -96,6 +96,8 @@ export function useReportData(
           `/api/v1/glosas/report?${params.toString()}`,
           { signal: controller.signal }
         );
+        // A newer request owns the state now
+        if (reportAbortRef.current !== controller) return;
         setReport(reportPayload);
 
         if (targetQuery.periodicity !== "PERSONALIZADO") {
@@ -106,7 +108,7 @@ export function useReportData(
           }));
         }
       } catch (err) {
-        if (isAbortError(err)) return;
+        if (isAbortError(err) || reportAbortRef.current !== controller) return;
         const d = describeError(err, "Error cargando informe de glosas");
         setReportError(d.message);
         setReportSqlDown(d.sqlDown);

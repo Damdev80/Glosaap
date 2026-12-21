@@ -27,9 +27,11 @@ export function useSectionData<T, A>(
         const json = await fetchJson<T>(`${endpoint}?${params.toString()}`, {
           signal: controller.signal,
         });
+        // A newer request owns the state now
+        if (abortRef.current !== controller) return;
         setData(json);
       } catch (err) {
-        if (isAbortError(err)) return;
+        if (isAbortError(err) || abortRef.current !== controller) return;
         const d = sectionErrorText(err, fallbackError);
         setError(d.text);
         if (d.sqlDown) setData(null);

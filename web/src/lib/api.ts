@@ -42,7 +42,9 @@ async function buildRequestError(resp: Response): Promise<ApiRequestError> {
   let body: unknown = null;
   try {
     body = await resp.json();
-  } catch {
+  } catch (e) {
+    // An abort while reading the body must stay an abort, never a request error
+    if (isAbortError(e)) throw e;
     body = null;
   }
   const { code, message } = extractApiError(body, resp.status);
