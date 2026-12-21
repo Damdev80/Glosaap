@@ -6,9 +6,9 @@ export function KpiStripSkeleton() {
   return (
     <div
       aria-hidden="true"
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
     >
-      {[0, 1, 2, 3].map((idx) => (
+      {[0, 1, 2, 3, 4, 5].map((idx) => (
         <div
           key={idx}
           className="space-y-3 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-4 shadow-[var(--shadow-card)]"

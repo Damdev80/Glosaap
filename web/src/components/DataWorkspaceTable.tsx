@@ -29,6 +29,8 @@ interface DataWorkspaceTableProps {
   report: GlosasReportResponse;
   activeTab: ReportTableTab;
   filters: LocalTableFilters;
+  onClearTableFilters?: () => void;
+  onResetFilters?: () => void;
   onQuickPeriodicity?: (periodicity: string) => void;
 }
 
@@ -36,6 +38,8 @@ export function DataWorkspaceTable({
   report,
   activeTab,
   filters,
+  onClearTableFilters,
+  onResetFilters,
   onQuickPeriodicity,
 }: DataWorkspaceTableProps) {
   // Per-tab state is kept here so filters/selection survive switching tabs
@@ -45,17 +49,19 @@ export function DataWorkspaceTable({
   const conceptos = useConceptosState(report, filters);
   const facturadores = useFacturadoresState(report, filters);
 
+  const emptyActions = { onClearTableFilters, onResetFilters };
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)]">
       <div className="flex-1 overflow-auto">
-        {activeTab === "detalle" && <DetalleTable state={detalle} />}
-        {activeTab === "servicios" && <ServiciosTable state={servicios} />}
+        {activeTab === "detalle" && <DetalleTable {...emptyActions} state={detalle} />}
+        {activeTab === "servicios" && <ServiciosTable {...emptyActions} state={servicios} />}
         {activeTab === "diferencias" && (
-          <DiferenciasMensualesView report={report} onQuickPeriodicity={onQuickPeriodicity} />
+          <DiferenciasMensualesView {...emptyActions} report={report} onQuickPeriodicity={onQuickPeriodicity} />
         )}
-        {activeTab === "motivos" && <MotivosView state={motivos} />}
-        {activeTab === "conceptos" && <ConceptosTable state={conceptos} />}
-        {activeTab === "facturadores" && <FacturadoresTable state={facturadores} />}
+        {activeTab === "motivos" && <MotivosView {...emptyActions} state={motivos} />}
+        {activeTab === "conceptos" && <ConceptosTable {...emptyActions} state={conceptos} />}
+        {activeTab === "facturadores" && <FacturadoresTable {...emptyActions} state={facturadores} />}
       </div>
 
       {/* Floating Bottom Selection Bar */}

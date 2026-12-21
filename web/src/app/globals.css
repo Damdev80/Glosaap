@@ -29,6 +29,36 @@
   outline-offset: 1px;
 }
 
+/* Pin the identifier as well as the optional selection or expansion control. */
+.report-table > tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.report-table > :is(thead, tbody) > tr > :first-child:not([colspan]),
+.report-table-controls > :is(thead, tbody) > tr > :nth-child(2) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: var(--bg-surface-elevated);
+}
+
+.report-table-controls > :is(thead, tbody) > tr > :first-child:not([colspan]) {
+  width: 2.5rem;
+  min-width: 2.5rem;
+  max-width: 2.5rem;
+}
+
+.report-table-controls > :is(thead, tbody) > tr > :nth-child(2) {
+  left: 2.5rem;
+}
+
+.report-table > thead > tr > th:first-child,
+.report-table-controls > thead > tr > th:nth-child(2) {
+  background-color: var(--bg-surface-1);
+}
+
 /* Sharp square clinical scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

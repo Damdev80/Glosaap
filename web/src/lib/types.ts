@@ -51,10 +51,11 @@ export interface ReportKpis {
   valor_total_glosado: number;
   porcentaje_glosado: number;
   promedio_por_glosa: number;
-  valor_glosas?: number;
-  valor_devoluciones?: number;
+  valor_total_objetado: number;
+  valor_glosas: number;
+  valor_devoluciones: number;
   cantidad_glosas_netas?: number;
-  cantidad_devoluciones?: number;
+  cantidad_devoluciones: number;
   cantidad_vencidas?: number;
   cantidad_por_vencer?: number;
   valor_en_riesgo_vencimiento?: number;

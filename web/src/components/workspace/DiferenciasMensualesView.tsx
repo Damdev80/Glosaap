@@ -1,5 +1,8 @@
 "use client";
 
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
+import type { EmptyActions } from "./shared";
+import { StateMessage } from "@/components/ui/StateMessage";
 import React from "react";
 import { CalendarRange } from "lucide-react";
 import {
@@ -11,19 +14,36 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { GlosasReportResponse } from "@/lib/types";
+import type { DiferenciaMensualItem, GlosasReportResponse } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { SeverityChip } from "@/components/ui/SeverityChip";
 
-interface DiferenciasMensualesViewProps {
+const columns: TableColumn<DiferenciaMensualItem>[] = [
+  { label: "Mes", value: r => r.mes, search: r => `${r.mes_label} ${r.mes}` },
+  { label: "Glosas (dif.)", value: r => r.cantidad_glosas, right: true },
+  { label: "Facturas", value: r => r.facturas_afectadas, right: true },
+  { label: "Total glosado", value: r => r.total_valor_glosado, right: true },
+  { label: "Diferencia vs. mes ant.", value: r => r.dif_valor_glosado, right: true },
+  { label: "Var. %", value: r => r.variacion_valor_pct, right: true },
+  { label: "Motivo líder", value: r => r.top_motivo_codigo },
+  { label: "EPS líder", value: r => r.top_entidad },
+];
+
+interface DiferenciasMensualesViewProps extends EmptyActions {
   report: GlosasReportResponse;
   onQuickPeriodicity?: (periodicity: string) => void;
 }
 
 export function DiferenciasMensualesView({
   report,
+  onClearTableFilters,
+  onResetFilters,
   onQuickPeriodicity,
 }: DiferenciasMensualesViewProps) {
+  const table = useTableRows(report.diferencias_mensuales, columns);
+  if (!report.diferencias_mensuales.length) {
+    return <StateMessage variant="empty" onClearTableFilters={onClearTableFilters} onResetFilters={onResetFilters} />;
+  }
   return (
     <div className="space-y-4 p-4">
       {/* Summary KPI Strip */}
@@ -85,7 +105,7 @@ export function DiferenciasMensualesView({
       </div>
 
       {/* Prompt to switch to Trimestral/Semestral when only 1 month is loaded */}
-      {!report.diferencias_mensuales_resumen.es_multimes && (
+      {report.diferencias_mensuales_resumen.total_meses === 1 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/60 px-4 py-3 text-xs">
           <div className="flex items-center gap-2 text-[var(--text-primary)]">
             <CalendarRange className="h-4 w-4 text-[var(--accent-primary)]" />
@@ -163,120 +183,15 @@ export function DiferenciasMensualesView({
 
       {/* Month-over-Month Comparison Table */}
       <div className="overflow-x-auto rounded-[11px] border border-[var(--border-default)]">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead className="bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
-            <tr className="border-b border-[var(--border-subtle)]">
-              <th className="px-4 py-2.5">Mes</th>
-              <th className="px-4 py-2.5 text-right">Glosas (Dif.)</th>
-              <th className="px-4 py-2.5 text-right">Facturas</th>
-              <th className="px-4 py-2.5 text-right">Total Glosado</th>
-              <th className="px-4 py-2.5 text-right">Diferencia vs. Mes Ant.</th>
-              <th className="px-4 py-2.5 text-right">Var. %</th>
-              <th className="px-4 py-2.5">Motivo Líder</th>
-              <th className="px-4 py-2.5">EPS Líder</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border-subtle)]">
-            {report.diferencias_mensuales.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-[var(--text-muted)]">
-                  Sin registros en el periodo para calcular diferencias mensuales.
-                </td>
-              </tr>
-            ) : (
-              report.diferencias_mensuales.map((row) => {
-                const isFirst = row.dif_valor_glosado === null;
-                const valUp = (row.dif_valor_glosado || 0) > 0;
-                const valDown = (row.dif_valor_glosado || 0) < 0;
-                return (
-                  <tr
-                    key={row.mes}
-                    className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
-                  >
-                    <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)]">
-                      {row.mes_label}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {formatInt(row.cantidad_glosas)}
-                      </span>
-                      {row.dif_glosas !== null && (
-                        <span
-                          className={`ml-1.5 text-[10px] font-medium ${
-                            row.dif_glosas > 0
-                              ? "text-rose-600 dark:text-rose-400"
-                              : row.dif_glosas < 0
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-[var(--text-muted)]"
-                          }`}
-                        >
-                          ({row.dif_glosas > 0 ? `+${formatInt(row.dif_glosas)}` : formatInt(row.dif_glosas)})
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                      {formatInt(row.facturas_afectadas)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]">
-                      {formatCop(row.total_valor_glosado)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                      {isFirst ? (
-                        <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
-                          Mes base
-                        </span>
-                      ) : (
-                        <span
-                          className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                            valUp
-                              ? "border-rose-200 bg-[#FEF2F2] text-[#DC2626] dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300"
-                              : valDown
-                              ? "border-emerald-200 bg-[#ECFDF5] text-[#059669] dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : "border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {valUp ? "+" : ""}
-                          {formatCop(row.dif_valor_glosado || 0)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-medium tabular-nums">
-                      {row.variacion_valor_pct === null ? (
-                        <span className="text-[var(--text-muted)]">—</span>
-                      ) : (
-                        <span
-                          className={
-                            valUp
-                              ? "text-[#DC2626] dark:text-rose-400"
-                              : valDown
-                              ? "text-[#059669] dark:text-emerald-400"
-                              : "text-[var(--text-muted)]"
-                          }
-                        >
-                          {row.variacion_valor_pct > 0 ? "+" : ""}
-                          {formatPct(row.variacion_valor_pct)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <SeverityChip variant="motivo" value={row.top_motivo_codigo} />
-                    </td>
-                    <td
-                      title={row.top_entidad}
-                      className="max-w-[180px] truncate px-4 py-2.5 font-medium text-[var(--text-secondary)]"
-                    >
-                      {row.top_entidad}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-          {report.diferencias_mensuales.length > 0 && (
+        <DataTable
+          label="Diferencias mensuales"
+          table={table}
+          onResetFilters={onResetFilters}
+          footer={
             <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
               <tr>
                 <td className="px-4 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
-                  Total Periodo
+                  Total glosado del periodo
                 </td>
                 <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                   {formatInt(report.kpis.total_glosas)}
@@ -292,8 +207,95 @@ export function DiferenciasMensualesView({
                 </td>
               </tr>
             </tfoot>
-          )}
-        </table>
+          }
+        >
+          {(row) => {
+            const isFirst = row.dif_valor_glosado === null;
+            const valUp = (row.dif_valor_glosado || 0) > 0;
+            const valDown = (row.dif_valor_glosado || 0) < 0;
+            return (
+              <tr
+                key={row.mes}
+                className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
+              >
+                <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)]">
+                  {row.mes_label}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {formatInt(row.cantidad_glosas)}
+                  </span>
+                  {row.dif_glosas !== null && (
+                    <span
+                      className={`ml-1.5 text-[10px] font-medium ${
+                        row.dif_glosas > 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : row.dif_glosas < 0
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      ({row.dif_glosas > 0 ? `+${formatInt(row.dif_glosas)}` : formatInt(row.dif_glosas)})
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                  {formatInt(row.facturas_afectadas)}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCop(row.total_valor_glosado)}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                  {isFirst ? (
+                    <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                      Mes base
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                        valUp
+                          ? "border-rose-200 bg-[#FEF2F2] text-[#DC2626] dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-300"
+                          : valDown
+                          ? "border-emerald-200 bg-[#ECFDF5] text-[#059669] dark:border-emerald-500/40 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {valUp ? "+" : ""}
+                      {formatCop(row.dif_valor_glosado || 0)}
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2.5 text-right font-mono font-medium tabular-nums">
+                  {row.variacion_valor_pct === null ? (
+                    <span className="text-[var(--text-muted)]">—</span>
+                  ) : (
+                    <span
+                      className={
+                        valUp
+                          ? "text-[#DC2626] dark:text-rose-400"
+                          : valDown
+                          ? "text-[#059669] dark:text-emerald-400"
+                          : "text-[var(--text-muted)]"
+                      }
+                    >
+                      {row.variacion_valor_pct > 0 ? "+" : ""}
+                      {formatPct(row.variacion_valor_pct)}
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2.5">
+                  <SeverityChip variant="motivo" value={row.top_motivo_codigo} />
+                </td>
+                <td
+                  title={row.top_entidad}
+                  className="max-w-[180px] truncate px-4 py-2.5 font-medium text-[var(--text-secondary)]"
+                >
+                  {row.top_entidad}
+                </td>
+              </tr>
+            );
+          }}
+        </DataTable>
       </div>
     </div>
   );

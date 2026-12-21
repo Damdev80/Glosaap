@@ -1,22 +1,30 @@
 "use client";
 
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
 import React, { useMemo, useState } from "react";
-import type { GlosasReportResponse, LocalTableFilters } from "@/lib/types";
+import type { GlosasReportResponse, LocalTableFilters, ResumenConcepto } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { DataBarCell } from "@/components/ui/DataBarCell";
-import { NO_SUM } from "@/components/workspace/shared";
+import { NO_SUM, type EmptyActions } from "@/components/workspace/shared";
 
-type ConceptoSort = "valor" | "glosas";
+
+const columns: TableColumn<ResumenConcepto>[] = [
+  { label: "Código", value: r => r.codigo_concepto },
+  { label: "Concepto", value: r => r.nombre_concepto },
+  { label: "Clase", value: r => (r.clase_objecion ?? "Administrativa") },
+  { label: "Glosas", value: r => r.cantidad_glosas, right: true },
+  { label: "Total glosado", value: r => r.total_valor_glosado, right: true },
+  { label: "Participación", value: r => r.participacion_pct },
+];
 
 // State lives in the container (via this hook) so it survives tab switches.
 export function useConceptosState(report: GlosasReportResponse, filters: LocalTableFilters) {
   const [conceptoClase, setConceptoClase] = useState("TODOS");
   const [conceptoMotivo, setConceptoMotivo] = useState("TODOS");
-  const [conceptoSort, setConceptoSort] = useState<ConceptoSort>("valor");
 
   const searchLower = filters.search.trim().toLowerCase();
 
-  const conceptosFiltered = useMemo(() => {
+  const baseRows = useMemo(() => {
     const base = report.resumen_top_conceptos.filter((row) => {
       if (conceptoClase !== "TODOS" && (row.clase_objecion || "Administrativa") !== conceptoClase) {
         return false;
@@ -29,14 +37,11 @@ export function useConceptosState(report: GlosasReportResponse, filters: LocalTa
         .toLowerCase()
         .includes(searchLower);
     });
-    return [...base].sort((a, b) =>
-      conceptoSort === "glosas"
-        ? b.cantidad_glosas - a.cantidad_glosas
-        : b.total_valor_glosado - a.total_valor_glosado
-    );
-  }, [report.resumen_top_conceptos, conceptoClase, conceptoMotivo, conceptoSort, searchLower]);
+    return base;
+  }, [report.resumen_top_conceptos, conceptoClase, conceptoMotivo, searchLower]);
 
-  const conceptosFiltersActive =
+  const table = useTableRows(baseRows, columns, "Total glosado");
+  const conceptosFiltersActive = table.hasFilters ||
     conceptoClase !== "TODOS" || conceptoMotivo !== "TODOS" || searchLower !== "";
 
   return {
@@ -44,30 +49,31 @@ export function useConceptosState(report: GlosasReportResponse, filters: LocalTa
     setConceptoClase,
     conceptoMotivo,
     setConceptoMotivo,
-    conceptoSort,
-    setConceptoSort,
-    conceptosFiltered,
+    table,
+    conceptosFiltered: table.rows,
     conceptosFiltersActive,
   };
 }
 
 export type ConceptosState = ReturnType<typeof useConceptosState>;
 
-interface ConceptosProps {
+interface ConceptosProps extends EmptyActions {
   state: ConceptosState;
 }
 
-export function ConceptosTable({ state }: ConceptosProps) {
+export function ConceptosTable({ state, onClearTableFilters, onResetFilters }: ConceptosProps) {
   const {
     conceptoClase,
     setConceptoClase,
     conceptoMotivo,
     setConceptoMotivo,
-    conceptoSort,
-    setConceptoSort,
+    table,
     conceptosFiltered,
     conceptosFiltersActive,
   } = state;
+  const clearFilters = conceptoClase !== "TODOS" || conceptoMotivo !== "TODOS"
+    ? () => { setConceptoClase("TODOS"); setConceptoMotivo("TODOS"); }
+    : onClearTableFilters;
 
   return (
     <div>
@@ -100,77 +106,18 @@ export function ConceptosTable({ state }: ConceptosProps) {
             <option value="CO">CO · Cobertura</option>
           </select>
 
-          <select
-            aria-label="Ordenar conceptos"
-            value={conceptoSort}
-            onChange={(e) => setConceptoSort(e.target.value as ConceptoSort)}
-            className="focus-ring-clinical h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] px-2 text-[11px] font-medium text-[var(--text-primary)]"
-          >
-            <option value="valor">Orden: Valor Glosado ↓</option>
-            <option value="glosas">Orden: Glosas ↓</option>
-          </select>
         </div>
         <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
           {formatInt(conceptosFiltered.length)} conceptos
         </span>
       </div>
 
-      <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
-          <tr className="border-b border-[var(--border-subtle)]">
-            <th className="px-4 py-2.5">Código</th>
-            <th className="px-4 py-2.5">Concepto</th>
-            <th className="px-4 py-2.5">Clase</th>
-            <th className="px-4 py-2.5 text-right">Glosas</th>
-            <th className="px-4 py-2.5 text-right">Total Glosado</th>
-            <th className="px-4 py-2.5">Participación</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[var(--border-subtle)]">
-          {conceptosFiltered.map((row) => {
-            const cl = row.clase_objecion || "Administrativa";
-            const clBadge =
-              cl === "Asistencial"
-                ? "bg-[#FDF2F8] text-[#BE185D] dark:bg-pink-950/50 dark:text-pink-300"
-                : cl === "Contractual"
-                ? "bg-[#ECFDF5] text-[#059669] dark:bg-emerald-950/50 dark:text-emerald-300"
-                : "bg-[#FFFBEB] text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300";
-            return (
-              <tr
-                key={`${row.codigo_concepto}-${row.nombre_concepto}`}
-                className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
-              >
-                <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">
-                  {row.codigo_concepto}
-                </td>
-                <td
-                  title={row.nombre_concepto}
-                  className="max-w-[360px] truncate px-4 py-2.5 font-medium text-[var(--text-primary)]"
-                >
-                  {row.nombre_concepto}
-                </td>
-                <td className="px-4 py-2.5">
-                  <span className={`inline-flex rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${clBadge}`}>
-                    {cl}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                  {formatInt(row.cantidad_glosas)}
-                </td>
-                <td
-                  title={formatCop(row.total_valor_glosado)}
-                  className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
-                >
-                  {formatCopCompact(row.total_valor_glosado)}
-                </td>
-                <td className="px-4 py-2.5">
-                  <DataBarCell percentage={row.participacion_pct} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-        {conceptosFiltered.length > 0 && (
+      <DataTable
+        label="Conceptos"
+        table={table}
+        onClearTableFilters={clearFilters}
+        onResetFilters={onResetFilters}
+        footer={
           <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-surface-1)] font-bold text-[var(--text-primary)]">
             <tr>
               <td colSpan={3} className="px-4 py-2.5 text-xs uppercase tracking-wide text-[var(--text-secondary)]">
@@ -189,8 +136,51 @@ export function ConceptosTable({ state }: ConceptosProps) {
               </td>
             </tr>
           </tfoot>
-        )}
-      </table>
+        }
+      >
+        {(row) => {
+          const cl = row.clase_objecion || "Administrativa";
+          const clBadge =
+            cl === "Asistencial"
+              ? "bg-[#FDF2F8] text-[#BE185D] dark:bg-pink-950/50 dark:text-pink-300"
+              : cl === "Contractual"
+              ? "bg-[#ECFDF5] text-[#059669] dark:bg-emerald-950/50 dark:text-emerald-300"
+              : "bg-[#FFFBEB] text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300";
+          return (
+            <tr
+              key={`${row.codigo_concepto}-${row.nombre_concepto}`}
+              className="transition-colors hover:bg-[var(--bg-surface-1)]/60"
+            >
+              <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">
+                {row.codigo_concepto}
+              </td>
+              <td
+                title={row.nombre_concepto}
+                className="max-w-[360px] truncate px-4 py-2.5 font-medium text-[var(--text-primary)]"
+              >
+                {row.nombre_concepto}
+              </td>
+              <td className="px-4 py-2.5">
+                <span className={`inline-flex rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${clBadge}`}>
+                  {cl}
+                </span>
+              </td>
+              <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                {formatInt(row.cantidad_glosas)}
+              </td>
+              <td
+                title={formatCop(row.total_valor_glosado)}
+                className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+              >
+                {formatCopCompact(row.total_valor_glosado)}
+              </td>
+              <td className="px-4 py-2.5">
+                <DataBarCell percentage={row.participacion_pct} />
+              </td>
+            </tr>
+          );
+        }}
+      </DataTable>
     </div>
   );
 }
