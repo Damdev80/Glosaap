@@ -57,11 +57,11 @@ const BUILTIN_VIEWS: SavedFilterView[] = [
 ];
 
 const PERIODICITIES = [
-  { value: "SEMANAL", label: "Semanal (7 dias)" },
-  { value: "QUINCENAL", label: "Quincenal (15 dias)" },
-  { value: "MENSUAL", label: "Mensual (30 dias)" },
-  { value: "TRIMESTRAL", label: "Trimestral (90 dias)" },
-  { value: "SEMESTRAL", label: "Semestral (180 dias)" },
+  { value: "SEMANAL", label: "Semanal (7 días)" },
+  { value: "QUINCENAL", label: "Quincenal (15 días)" },
+  { value: "MENSUAL", label: "Mensual (30 días)" },
+  { value: "TRIMESTRAL", label: "Trimestral (90 días)" },
+  { value: "SEMESTRAL", label: "Semestral (180 días)" },
   { value: "PERSONALIZADO", label: "Personalizado" },
 ];
 
@@ -214,7 +214,7 @@ export function FilterBar({
               value={localFilters.search}
               onChange={(e) => onLocalFiltersChange({ search: e.target.value })}
               placeholder="Buscar centro, factura, estado, motivo, CUM/IUM..."
-              aria-label="Busqueda global"
+              aria-label="Búsqueda global"
               className="focus-ring-clinical h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-1)] pl-8 pr-16 text-xs text-[var(--text-primary)] transition-colors focus:border-[var(--accent-primary)] focus:bg-[var(--bg-canvas)]"
             />
             {localFilters.search ? (

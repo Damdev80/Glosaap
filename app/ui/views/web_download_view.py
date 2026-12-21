@@ -972,8 +972,8 @@ class WebDownloadView:
             try:
                 from app.service.web_scraper import FomagScraper
 
-                # Ruta de red para resultados de glosa web
-                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB"
+                # Ruta de red organizada por EPS para resultados de glosa web
+                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB\FOMAG"
 
                 # Crear directorio si no existe
                 try:
@@ -1073,7 +1073,7 @@ class WebDownloadView:
             try:
                 from app.service.web_scraper import NuevaEpsScraper
 
-                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB"
+                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB\NUEVA_EPS"
                 try:
                     os.makedirs(download_dir, exist_ok=True)
                 except Exception:

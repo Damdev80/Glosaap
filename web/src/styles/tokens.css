@@ -1,19 +1,19 @@
 :root {
-  /* === SUPERFICIES Y CAPAS TONALES (Modo Claro — Dirección A) === */
-  --bg-canvas: #f8fafc;
-  --bg-surface-1: #f1f5f9;
-  --bg-surface-2: #e2e8f0;
+  /* === SUPERFICIES Y CAPAS TONALES (SaaS Ejecutivo Alta Densidad) === */
+  --bg-canvas: #f6f7fb;
+  --bg-surface-1: #f8fafc;
+  --bg-surface-2: #e5e7eb;
   --bg-surface-elevated: #ffffff;
 
   /* === BORDES (elevación mínima por líneas finas 1px) === */
-  --border-subtle: #e5ebf1;
-  --border-default: #cedae5;
-  --border-strong: #94adc2;
+  --border-subtle: #f1f5f9;
+  --border-default: #e5e7eb;
+  --border-strong: #d1d5db;
 
   /* === TIPOGRAFÍA === */
-  --text-primary: #0f1b2a;
-  --text-secondary: #425466;
-  --text-muted: #687a8c;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #6b7280;
   --text-inverse: #ffffff;
 
   --font-sans: var(--font-ibm-plex-sans), "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -28,11 +28,11 @@
   --fs-table: 0.75rem;
   --fs-micro: 0.6875rem;
 
-  /* === ACENTO INSTITUCIONAL === */
-  --accent-primary: #188dcc;
-  --accent-hover: #1375ac;
-  --accent-soft: #e9f5fc;
-  --accent-border: #7ec4ea;
+  /* === ACENTO INSTITUCIONAL (Índigo Corporativo) === */
+  --accent-primary: #3b3f8c;
+  --accent-hover: #2e3275;
+  --accent-soft: #eef0fa;
+  --accent-border: #c7cbf0;
 
   --accent-indigo: #4f46e5;
   --accent-teal: #0d9488;
@@ -88,12 +88,12 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius-control: 10px;
-  --radius-surface: 14px;
+  --radius-control: 8px;
+  --radius-surface: 11px;
   --radius-chip: 9999px;
   --shadow-none: none;
-  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
-  --shadow-popover: 0 8px 24px -8px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 1px 2px 0 rgba(16, 24, 40, 0.04);
+  --shadow-popover: 0 10px 28px -8px rgba(16, 24, 40, 0.14);
 
   /* === TOKENS DE MOTION === */
   --dur-fast: 150ms;
@@ -118,10 +118,10 @@ html.dark {
   --text-muted: #768ba3;
   --text-inverse: #0b111a;
 
-  --accent-primary: #29a0df;
-  --accent-hover: #188dcc;
-  --accent-soft: rgba(24, 141, 204, 0.16);
-  --accent-border: rgba(41, 160, 223, 0.45);
+  --accent-primary: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --accent-border: rgba(129, 140, 248, 0.45);
 
   --sev-critical-fg: #fca5a5;
   --sev-critical-bg: rgba(220, 38, 38, 0.16);

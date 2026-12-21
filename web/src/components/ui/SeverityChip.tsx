@@ -51,11 +51,9 @@ function resolveStyle(variant: ChipVariant, value: string): BadgeStylePair {
 function SeverityGlyph({
   variant,
   value,
-  dotClass,
 }: {
   variant: ChipVariant;
   value: string;
-  dotClass: string;
 }) {
   if (variant === "severity") {
     if (value === "critical") return <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />;
@@ -63,7 +61,7 @@ function SeverityGlyph({
     if (value === "low") return <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />;
     return <Info className="h-3 w-3 shrink-0" aria-hidden="true" />;
   }
-  return <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />;
+  return null;
 }
 
 export function SeverityChip({
@@ -80,9 +78,8 @@ export function SeverityChip({
   const palette = resolveStyle(variant, value);
   const displayLabel = label ?? palette.label ?? value;
   const colorClasses = active ? palette.active : palette.idle;
-  const dotClass = active ? "bg-white" : palette.dot;
 
-  const baseClasses = `focus-ring-clinical inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-tight transition-colors duration-150 ${colorClasses} ${className}`;
+  const baseClasses = `focus-ring-clinical inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold leading-tight transition-colors duration-150 ${colorClasses} ${className}`;
 
   if (onClick) {
     return (
@@ -93,7 +90,7 @@ export function SeverityChip({
         aria-pressed={active}
         className={`${baseClasses} cursor-pointer hover:opacity-90`}
       >
-        <SeverityGlyph variant={variant} value={value} dotClass={dotClass} />
+        <SeverityGlyph variant={variant} value={value} />
         <span className="truncate">{displayLabel}</span>
         {count !== undefined && count !== null && (
           <span
@@ -110,7 +107,7 @@ export function SeverityChip({
 
   return (
     <span title={title} className={baseClasses}>
-      <SeverityGlyph variant={variant} value={value} dotClass={dotClass} />
+      <SeverityGlyph variant={variant} value={value} />
       <span className="truncate">{displayLabel}</span>
       {count !== undefined && count !== null && (
         <span className="rounded-full bg-[var(--bg-canvas)]/80 px-1.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]">

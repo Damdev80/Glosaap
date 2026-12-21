@@ -1,6 +1,12 @@
 export type ThemeMode = "light" | "dark";
 
-export type NavSectionKey = "informe" | "trazabilidad" | "telemetria";
+export type NavSectionKey =
+  | "informe"
+  | "devoluciones"
+  | "inventario"
+  | "recaudo"
+  | "trazabilidad"
+  | "telemetria";
 
 export interface HealthStatus {
   status: string;
@@ -38,6 +44,13 @@ export interface ReportKpis {
   valor_total_glosado: number;
   porcentaje_glosado: number;
   promedio_por_glosa: number;
+  valor_glosas?: number;
+  valor_devoluciones?: number;
+  cantidad_glosas_netas?: number;
+  cantidad_devoluciones?: number;
+  cantidad_vencidas?: number;
+  cantidad_por_vencer?: number;
+  valor_en_riesgo_vencimiento?: number;
 }
 
 export interface EntidadCatalogoNit {
@@ -118,6 +131,21 @@ export interface CentroCostoConceptoItem {
   entidades?: CentroCostoEntidadItem[];
 }
 
+export interface ApiError {
+  code: string;
+  message: string;
+}
+
+export interface CentroCostoSerieMensualItem {
+  mes: string;
+  valor: number;
+}
+
+export interface CentroCostoTopFacturaItem {
+  numero_factura: string;
+  valor: number;
+}
+
 export interface ResumenCentroCosto {
   codigo_centro_costo: string;
   nombre_centro_costo: string;
@@ -125,6 +153,8 @@ export interface ResumenCentroCosto {
   facturas_afectadas: number;
   total_valor_glosado: number;
   participacion_pct: number;
+  serie_mensual?: CentroCostoSerieMensualItem[];
+  top_facturas?: CentroCostoTopFacturaItem[];
   conceptos?: CentroCostoConceptoItem[];
   entidades?: CentroCostoEntidadItem[];
 }
@@ -159,6 +189,7 @@ export interface DiferenciasMensualesResumen {
 export interface ResumenMotivoGeneral {
   codigo_motivo: string;
   motivo_general: string;
+  categoria_causal?: string;
   cantidad_glosas: number;
   facturas_afectadas: number;
   total_valor_glosado: number;
@@ -181,6 +212,13 @@ export interface RegistroGlosa {
   concepto_glosa: string;
   motivo_general_codigo?: string;
   motivo_general_label?: string;
+  categoria_causal?: string;
+  tipo_objecion?: string;
+  estado_cxc?: string;
+  fecha_vencimiento?: string;
+  dias_habiles_transcurridos?: number;
+  dias_habiles_restantes?: number;
+  semaforo_termino?: "VENCIDA" | "PROXIMA_A_VENCER" | "AL_DIA" | string;
   valor_facturado: number;
   valor_glosado: number;
   estado_glosa: string;
@@ -269,4 +307,235 @@ export interface AnalyticsOverviewResponse {
   lotes: AnalyticsLote[];
   por_eps: AnalyticsEpsStat[];
   metricas: AnalyticsMetrica[];
+}
+
+export interface InventarioPendienteItem {
+  id_glosa: string;
+  numero_factura: string;
+  fecha_glosa: string;
+  nit_entidad: string;
+  entidad_eps: string;
+  tipo_objecion: string;
+  estado_cxc: string;
+  items_pendientes: number;
+  valor_pendiente: number;
+  fecha_vencimiento?: string;
+  dias_habiles_transcurridos?: number;
+  dias_habiles_restantes?: number;
+  semaforo_termino?: "VENCIDA" | "PROXIMA_A_VENCER" | "AL_DIA" | string;
+}
+
+export interface CarteraEstadoCxcItem {
+  estado_codigo: number;
+  estado_nombre: string;
+  facturas: number;
+  saldo_pendiente: number;
+}
+
+export interface AceptacionCentroCostoItem {
+  codigo_centro_costo: string;
+  nombre_centro_costo: string;
+  tramites: number;
+  items: number;
+  valor_objetado: number;
+  valor_aceptado: number;
+  valor_nota_credito: number;
+  valor_levantado: number;
+}
+
+export interface AceptacionEntidadItem {
+  nit_entidad: string;
+  entidad_eps: string;
+  tramites: number;
+  items: number;
+  valor_objetado: number;
+  valor_aceptado: number;
+  valor_nota_credito: number;
+  valor_levantado: number;
+}
+
+export interface ConciliacionItem {
+  numero_conciliacion: string;
+  fecha_conciliacion: string;
+  numero_factura: string;
+  nit_entidad: string;
+  entidad_eps: string;
+  valor_soportado: number;
+  valor_aceptado: number;
+  valor_conciliado: number;
+  valor_pendiente: number;
+}
+
+export interface InventarioGestionResponse {
+  connected: boolean;
+  error?: string;
+  fecha_desde: string;
+  fecha_hasta: string;
+  inventario_pendiente: {
+    resumen: {
+      total_recepciones_pendientes: number;
+      total_facturas_pendientes: number;
+      total_items_pendientes: number;
+      valor_total_pendiente: number;
+      vencidas_pendientes?: number;
+      por_vencer_pendientes?: number;
+      por_estado_cxc: CarteraEstadoCxcItem[];
+    };
+    pendientes: InventarioPendienteItem[];
+  };
+  aceptacion_y_tramite: {
+    resumen: {
+      total_tramites: number;
+      valor_objetado_tramitado: number;
+      valor_aceptado: number;
+      valor_nota_credito: number;
+      valor_levantado: number;
+      tasa_aceptacion_pct: number;
+      tasa_levantamiento_pct: number;
+    };
+    por_centro_costo: AceptacionCentroCostoItem[];
+    por_entidad: AceptacionEntidadItem[];
+  };
+  conciliaciones: {
+    resumen: {
+      total_conciliaciones: number;
+      valor_soportado: number;
+      valor_aceptado: number;
+      valor_conciliado: number;
+      valor_pendiente: number;
+      efectividad_conciliacion_pct: number;
+    };
+    detalle: ConciliacionItem[];
+  };
+}
+
+export interface RecaudoEntidadItem {
+  nit_entidad: string;
+  entidad_eps: string;
+  facturas: number;
+  valor_facturado: number;
+  valor_glosado: number;
+  saldo_actual: number;
+  abonos_totales: number;
+  recaudo_caja_periodo: number;
+  traslados_pagos: number;
+  notas_credito: number;
+  recaudo_efectivo: number;
+  tasa_recaudo_pct: number;
+}
+
+export interface RecaudoFacturaItem {
+  numero_factura: string;
+  nit_entidad: string;
+  entidad_eps: string;
+  valor_inicial: number;
+  saldo_actual: number;
+  abonos_totales: number;
+  recaudo_caja_periodo: number;
+  traslados_pagos: number;
+  notas_credito: number;
+}
+
+export interface ReincidenciaItem {
+  codigo_centro_costo: string;
+  nombre_centro_costo: string;
+  codigo_motivo: string;
+  nombre_motivo: string;
+  ocurrencias: number;
+  facturas_afectadas: number;
+  meses_con_incidencia: number;
+  valor_glosado: number;
+}
+
+export interface CompromisoItem {
+  id: number;
+  causal: string;
+  centro_costo: string;
+  responsable: string;
+  fecha_limite: string;
+  estado: "PENDIENTE" | "EN_PROGRESO" | "CUMPLIDO" | "VENCIDO" | string;
+  observacion: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecaudoReincidenciaResponse {
+  connected: boolean;
+  error?: string;
+  fecha_desde: string;
+  fecha_hasta: string;
+  recaudo: {
+    resumen: {
+      total_facturas: number;
+      valor_facturado: number;
+      valor_glosado: number;
+      saldo_actual: number;
+      abonos_totales: number;
+      recaudo_caja_periodo: number;
+      traslados_pagos: number;
+      notas_credito: number;
+      recaudo_efectivo: number;
+      tasa_recaudo_pct: number;
+    };
+    por_entidad: RecaudoEntidadItem[];
+    facturas: RecaudoFacturaItem[];
+  };
+  reincidencia: ReincidenciaItem[];
+  compromisos: CompromisoItem[];
+}
+
+export interface DevolucionMotivoItem {
+  codigo_concepto: string;
+  nombre_concepto: string;
+  cantidad: number;
+  facturas: number;
+  valor_devuelto: number;
+  participacion_pct: number;
+}
+
+export interface DevolucionEntidadItem {
+  nit_entidad: string;
+  entidad_eps: string;
+  cantidad: number;
+  facturas: number;
+  valor_devuelto: number;
+  participacion_pct: number;
+}
+
+export interface DevolucionDetalleItem {
+  id_glosa: string;
+  referencia_glosa_eps: string;
+  numero_factura: string;
+  fecha_factura: string;
+  fecha_glosa: string;
+  nit_entidad: string;
+  entidad_eps: string;
+  codigo_glosa: string;
+  concepto_glosa: string;
+  estado_cxc: string;
+  valor_facturado: number;
+  valor_devuelto: number;
+  observacion_general: string;
+  fecha_vencimiento?: string;
+  dias_habiles_transcurridos?: number;
+  dias_habiles_restantes?: number;
+  semaforo_termino?: "VENCIDA" | "PROXIMA_A_VENCER" | "AL_DIA" | string;
+}
+
+export interface DevolucionesResponse {
+  connected: boolean;
+  error?: string;
+  fecha_desde: string;
+  fecha_hasta: string;
+  resumen: {
+    total_devoluciones: number;
+    total_facturas: number;
+    valor_total_devuelto: number;
+    promedio_por_devolucion: number;
+    vencidas?: number;
+    por_vencer?: number;
+  };
+  por_motivo: DevolucionMotivoItem[];
+  por_entidad: DevolucionEntidadItem[];
+  detalle: DevolucionDetalleItem[];
 }

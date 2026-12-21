@@ -21,6 +21,7 @@ from app.service.glosas_report_exporter import (
     ExternalGlosasReportService,
     GlosasReportExporter,
     PeriodRangeCalculator,
+    SqlUnavailableError,
     classify_motivo_general,
     default_report_exporter,
     default_report_service,
@@ -430,11 +431,15 @@ class GlosasReportTabView:
 
     def ensure_loaded(self, sync: bool = False) -> None:
         """Carga inicial diferida al activar por primera vez la pestaña del informe."""
-        if self._loaded_once:
+        if self._loaded_once or self._is_busy:
             return
         self._loaded_once = True
         if sync or self.report_service.custom_query_fn is None:
-            self.load_report_sync()
+            try:
+                self.load_report_sync()
+            except SqlUnavailableError as ex:
+                self._loaded_once = False
+                self._notify(str(ex), is_error=True)
         else:
             self.refresh_report()
 
@@ -595,6 +600,9 @@ class GlosasReportTabView:
                 self._page_index = 0
                 self._current_report = report
                 self._render_report(report)
+            except SqlUnavailableError as ex:
+                self._loaded_once = False
+                self._notify(str(ex), is_error=True)
             except Exception as ex:
                 logger.exception("Error consultando informe de glosas: %s", ex)
                 self._notify(f"Error al consultar el informe: {ex}", is_error=True)
@@ -640,6 +648,8 @@ class GlosasReportTabView:
                 self._last_exported_path = path
                 self._render_banner(report)
                 self._notify(f"Informe {label} generado: {os.path.basename(path)}", is_error=False)
+            except SqlUnavailableError as ex:
+                self._notify(str(ex), is_error=True)
             except Exception as ex:
                 logger.exception("Error exportando informe (%s): %s", fmt, ex)
                 self._notify(f"No se pudo exportar el archivo: {ex}", is_error=True)
