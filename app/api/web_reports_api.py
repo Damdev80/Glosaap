@@ -9,21 +9,27 @@ import math
 import os
 import sys
 import tempfile
+from collections.abc import Callable
+from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import Any, NamedTuple, TypeVar
 
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
+from app.api.cache import TTLCache
 from app.config.settings import APP_VERSION
 from app.service.compromisos_store import CompromisosStore
 from app.service.glosapp_api_client import api_client as default_mercurio_client
 from app.service.glosas_report_exporter import (
     ExternalGlosasReportData,
     PeriodRangeCalculator,
+    SqlUnavailableError,
+    _to_iso_date,
     calcular_vencimiento_glosa,
     classify_categoria_causal,
     classify_motivo_general,
@@ -41,25 +47,38 @@ def _clean_optional(value: str | None, ignore_tokens: tuple[str, ...] = ("", "TO
     return raw
 
 
-def _resolve_date_range(
-    periodicity: str,
-    fecha_desde: str | None,
-    fecha_hasta: str | None,
-    mode: str,
-) -> tuple[date, date]:
-    """Resuelve el rango (fecha_desde, fecha_hasta) usando PeriodRangeCalculator."""
-    norm_period = str(periodicity or "MENSUAL").strip().upper()
-    norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-    f_d = _clean_optional(fecha_desde, ignore_tokens=("",))
-    f_h = _clean_optional(fecha_hasta, ignore_tokens=("",))
-    if norm_period == "PERSONALIZADO" and f_d and f_h:
-        try:
-            return date.fromisoformat(f_d[:10]), date.fromisoformat(f_h[:10])
-        except ValueError:
-            pass
-    return PeriodRangeCalculator.calculate_range(
-        periodicity=norm_period,
-        mode=norm_mode,
+T = TypeVar("T")
+
+
+class _ReportQuery(NamedTuple):
+    periodicity: str
+    fecha_desde: date
+    fecha_hasta: date
+    entidad_filter: str | None
+    mode: str
+    group_by_entity: str
+
+
+def _report_query(
+    periodicity: str = Query(default="MENSUAL"),
+    fecha_desde: str | None = Query(default=None),
+    fecha_hasta: str | None = Query(default=None),
+    entidad_filter: str | None = Query(default=None),
+    mode: str = Query(default="rolling"),
+    group_by_entity: str = Query(default="entidad"),
+) -> _ReportQuery:
+    """Resuelve una sola vez los valores usados por la consulta y su clave."""
+    period = periodicity.strip().upper() or "MENSUAL"
+    mode = "calendar" if mode.strip().lower() == "calendar" else "rolling"
+    group = "plan" if group_by_entity.strip().lower() == "plan" else "entidad"
+    start, end = PeriodRangeCalculator.calculate_range(period, mode=mode)
+    return _ReportQuery(
+        period,
+        _to_iso_date(fecha_desde) or start,
+        _to_iso_date(fecha_hasta) or end,
+        _clean_optional(entidad_filter, ("", "TODAS", "TODOS", "ALL", "NONE")),
+        mode,
+        group,
     )
 
 
@@ -76,7 +95,7 @@ def _enrich_and_collect_filters(
 
     for rec in registros:
         item = dict(rec)
-        cod_mot, lbl_mot = classify_motivo_general(str(item.get("codigo_glosa") or ""))
+        cod_mot, lbl_mot = classify_motivo_general(item.get("motivo_general_codigo") or item.get("codigo_glosa") or "")
         cat_causal = classify_categoria_causal(cod_mot)
         tipo_obj = str(
             item.get("tipo_objecion")
@@ -377,10 +396,18 @@ def _attach_centro_costo_breakdowns(
 
         concepto_map: dict[tuple[str, str], dict[str, Any]] = {}
         entidad_map: dict[tuple[str, str], dict[str, Any]] = {}
+        por_mes: dict[str, float] = {}
+        por_factura: dict[str, float] = {}
 
         for r in recs:
             val = float(r.get("valor_glosado") or 0.0)
             fac = str(r.get("numero_factura") or "").strip()
+
+            mes = str(r.get("fecha_glosa") or "")[:7]
+            if mes[:4].isdigit() and mes[4:5] == "-" and mes[5:] in _MONTH_ABBR:
+                por_mes[mes] = por_mes.get(mes, 0.0) + val
+            if fac:
+                por_factura[fac] = por_factura.get(fac, 0.0) + val
 
             c_cod = str(r.get("codigo_glosa") or "").strip() or "S/C"
             c_nom = str(r.get("concepto_glosa") or "").strip() or "SIN CONCEPTO"
@@ -488,6 +515,13 @@ def _attach_centro_costo_breakdowns(
         row_copy = dict(row)
         row_copy["conceptos"] = conceptos_list
         row_copy["entidades"] = entidades_list
+        row_copy["serie_mensual"] = [
+            {"mes": mes, "valor": round(valor, 2)} for mes, valor in sorted(por_mes.items())
+        ]
+        row_copy["top_facturas"] = [
+            {"numero_factura": fac, "valor": round(valor, 2)}
+            for fac, valor in sorted(por_factura.items(), key=lambda pair: (-pair[1], pair[0]))[:5]
+        ]
         out.append(row_copy)
 
     return out
@@ -642,13 +676,66 @@ def create_app(
     exporter=None,
     mercurio_client=None,
     compromisos_store: CompromisosStore | None = None,
+    cache: TTLCache | None = None,
 ) -> FastAPI:
     """Construye la aplicacion FastAPI reutilizando servicios existentes de Glosaap."""
     report_svc = report_service or default_report_service
     sql_prov = sql_provider or default_sql_provider
     report_exp = exporter or default_report_exporter
     mercurio = mercurio_client or default_mercurio_client
-    comp_store = compromisos_store or CompromisosStore()
+    store_lock = Lock()
+
+    def get_store() -> CompromisosStore:
+        # Importar la API o consultar SQL no debe crear la base local de compromisos.
+        nonlocal compromisos_store
+        with store_lock:
+            if compromisos_store is None:
+                compromisos_store = CompromisosStore()
+            return compromisos_store
+
+    results = cache if cache is not None else TTLCache()
+
+    def cached(response: Response, key: tuple, loader: Callable[[], T], refresh: bool) -> T:
+        try:
+            value, hit = results.get_or_load(key, loader, refresh=refresh)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "SQL_UNAVAILABLE", "message": "El origen de datos no está disponible. Intente más tarde."},
+                headers={"X-Cache": "MISS"},
+            ) from exc
+        response.headers["X-Cache"] = "HIT" if hit else "MISS"
+        return value
+
+    def load_report(response: Response, query: _ReportQuery, refresh: bool) -> ExternalGlosasReportData:
+        return cached(
+            response,
+            ("report", query, os.getenv("GLOSA_ALLOW_PREVIEW") == "1"),
+            lambda: report_svc.fetch_report(
+                periodicity=query.periodicity,
+                fecha_desde=query.fecha_desde.isoformat(),
+                fecha_hasta=query.fecha_hasta.isoformat(),
+                entidad_filter=query.entidad_filter,
+                mode=query.mode,
+                group_by_entity=query.group_by_entity,
+            ),
+            refresh,
+        )
+
+    def load_section(response: Response, method: str, query: _ReportQuery, refresh: bool) -> dict[str, Any]:
+        def fetch() -> dict[str, Any]:
+            data = getattr(sql_prov, method)(
+                fecha_desde=query.fecha_desde,
+                fecha_hasta=query.fecha_hasta,
+                entidad_filter=query.entidad_filter,
+                group_by_entity=query.group_by_entity,
+            )
+
+            if "compromisos" in data:
+                data = {key: value for key, value in data.items() if key != "compromisos"}
+            return data
+
+        return cached(response, (method, query), fetch, refresh)
 
     web_app = FastAPI(
         title="Glosaap Web Reports API",
@@ -706,12 +793,9 @@ def create_app(
 
     @web_app.get("/api/v1/glosas/report")
     def get_glosas_report(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
         search: str | None = Query(default=None),
         estado: str | None = Query(default=None),
         tipo_servicio: str | None = Query(default=None),
@@ -722,19 +806,8 @@ def create_app(
         page_size: int = Query(default=50, ge=1, le=200),
     ) -> dict[str, Any]:
         """Consulta el informe de glosas con KPIs, 7 agrupaciones y detalle paginado."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-
-        report = report_svc.fetch_report(
-            periodicity=str(periodicity or "MENSUAL").strip().upper(),
-            fecha_desde=_clean_optional(fecha_desde, ignore_tokens=("",)),
-            fecha_hasta=_clean_optional(fecha_hasta, ignore_tokens=("",)),
-            entidad_filter=_clean_optional(entidad_filter),
-            mode=norm_mode,
-            group_by_entity=norm_group,
-        )
         return _serialize_report(
-            report=report,
+            report=load_report(response, query, refresh),
             search=_clean_optional(search, ignore_tokens=("",)),
             estado=_clean_optional(estado),
             tipo_servicio=_clean_optional(tipo_servicio),
@@ -747,64 +820,13 @@ def create_app(
 
     @web_app.get("/api/v1/glosas/devoluciones")
     def get_devoluciones(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
     ) -> dict[str, Any]:
         """Seccion dedicada a Devoluciones (CCOTIPCON = 1 o CROESTCXC = 0)."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-        d_desde, d_hasta = _resolve_date_range(
-            periodicity=periodicity,
-            fecha_desde=fecha_desde,
-            fecha_hasta=fecha_hasta,
-            mode=norm_mode,
-        )
-        ent_clean = _clean_optional(entidad_filter)
-
-        if hasattr(sql_prov, "fetch_devoluciones"):
-            try:
-                data = sql_prov.fetch_devoluciones(
-                    fecha_desde=d_desde,
-                    fecha_hasta=d_hasta,
-                    entidad_filter=ent_clean,
-                    group_by_entity=norm_group,
-                )
-            except Exception as err:
-                return {
-                    "connected": False,
-                    "error": str(err),
-                    "fecha_desde": d_desde.isoformat(),
-                    "fecha_hasta": d_hasta.isoformat(),
-                    "resumen": {
-                        "total_devoluciones": 0,
-                        "total_facturas": 0,
-                        "valor_total_devuelto": 0.0,
-                        "promedio_por_devolucion": 0.0,
-                        "vencidas": 0,
-                        "por_vencer": 0,
-                    },
-                    "por_motivo": [],
-                    "por_entidad": [],
-                    "detalle": [],
-                }
-        else:
-            data = {
-                "fecha_desde": d_desde.isoformat(),
-                "fecha_hasta": d_hasta.isoformat(),
-                "resumen": {
-                    "total_devoluciones": 0,
-                    "total_facturas": 0,
-                    "valor_total_devuelto": 0.0,
-                    "promedio_por_devolucion": 0.0,
-                },
-                "por_motivo": [],
-                "por_entidad": [],
-                "detalle": [],
-            }
+        data = load_section(response, "fetch_devoluciones", query, refresh)
+        data = deepcopy(data)  # Los vencimientos se calculan por petición.
 
         holiday_cache: dict[int, set[date]] = {}
         today_ref = date.today()
@@ -833,113 +855,13 @@ def create_app(
 
     @web_app.get("/api/v1/glosas/inventario-gestion")
     def get_inventario_y_gestion(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
     ) -> dict[str, Any]:
         """Puntos 2, 7 y 8: Inventario pendiente, aceptadas y levantadas/conciliadas."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-        d_desde, d_hasta = _resolve_date_range(
-            periodicity=periodicity,
-            fecha_desde=fecha_desde,
-            fecha_hasta=fecha_hasta,
-            mode=norm_mode,
-        )
-        ent_clean = _clean_optional(entidad_filter)
-        if hasattr(sql_prov, "fetch_inventario_y_gestion"):
-            try:
-                data = sql_prov.fetch_inventario_y_gestion(
-                    fecha_desde=d_desde,
-                    fecha_hasta=d_hasta,
-                    entidad_filter=ent_clean,
-                    group_by_entity=norm_group,
-                )
-            except Exception as err:
-                return {
-                    "connected": False,
-                    "error": str(err),
-                    "fecha_desde": d_desde.isoformat(),
-                    "fecha_hasta": d_hasta.isoformat(),
-                    "inventario_pendiente": {
-                        "resumen": {
-                            "total_recepciones_pendientes": 0,
-                            "total_facturas_pendientes": 0,
-                            "total_items_pendientes": 0,
-                            "valor_total_pendiente": 0.0,
-                            "vencidas_pendientes": 0,
-                            "por_vencer_pendientes": 0,
-                            "por_estado_cxc": [],
-                        },
-                        "pendientes": [],
-                    },
-                    "aceptacion_y_tramite": {
-                        "resumen": {
-                            "total_tramites": 0,
-                            "valor_objetado_tramitado": 0.0,
-                            "valor_aceptado": 0.0,
-                            "valor_nota_credito": 0.0,
-                            "valor_levantado": 0.0,
-                            "tasa_aceptacion_pct": 0.0,
-                            "tasa_levantamiento_pct": 0.0,
-                        },
-                        "por_centro_costo": [],
-                        "por_entidad": [],
-                    },
-                    "conciliaciones": {
-                        "resumen": {
-                            "total_conciliaciones": 0,
-                            "valor_soportado": 0.0,
-                            "valor_aceptado": 0.0,
-                            "valor_conciliado": 0.0,
-                            "valor_pendiente": 0.0,
-                            "efectividad_conciliacion_pct": 0.0,
-                        },
-                        "detalle": [],
-                    },
-                }
-        else:
-            data = {
-                "fecha_desde": d_desde.isoformat(),
-                "fecha_hasta": d_hasta.isoformat(),
-                "inventario_pendiente": {
-                    "resumen": {
-                        "total_recepciones_pendientes": 0,
-                        "total_facturas_pendientes": 0,
-                        "total_items_pendientes": 0,
-                        "valor_total_pendiente": 0.0,
-                        "por_estado_cxc": [],
-                    },
-                    "pendientes": [],
-                },
-                "aceptacion_y_tramite": {
-                    "resumen": {
-                        "total_tramites": 0,
-                        "valor_objetado_tramitado": 0.0,
-                        "valor_aceptado": 0.0,
-                        "valor_nota_credito": 0.0,
-                        "valor_levantado": 0.0,
-                        "tasa_aceptacion_pct": 0.0,
-                        "tasa_levantamiento_pct": 0.0,
-                    },
-                    "por_centro_costo": [],
-                    "por_entidad": [],
-                },
-                "conciliaciones": {
-                    "resumen": {
-                        "total_conciliaciones": 0,
-                        "valor_soportado": 0.0,
-                        "valor_aceptado": 0.0,
-                        "valor_conciliado": 0.0,
-                        "valor_pendiente": 0.0,
-                        "efectividad_conciliacion_pct": 0.0,
-                    },
-                    "detalle": [],
-                },
-            }
+        data = load_section(response, "fetch_inventario_y_gestion", query, refresh)
+        data = deepcopy(data)  # Los vencimientos se calculan por petición.
 
         # Enriquecer inventario pendiente con vencimiento a 15 dias habiles (Colombia)
         holiday_cache: dict[int, set[date]] = {}
@@ -970,94 +892,22 @@ def create_app(
 
     @web_app.get("/api/v1/glosas/recaudo-reincidencia")
     def get_recaudo_y_reincidencia(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
     ) -> dict[str, Any]:
         """Puntos 9 y 10: Recaudo efectivo, reincidencia DGH y compromisos."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-        d_desde, d_hasta = _resolve_date_range(
-            periodicity=periodicity,
-            fecha_desde=fecha_desde,
-            fecha_hasta=fecha_hasta,
-            mode=norm_mode,
-        )
-        ent_clean = _clean_optional(entidad_filter)
-        compromisos = comp_store.list_compromisos()
-
-        if hasattr(sql_prov, "fetch_recaudo_y_reincidencia"):
-            try:
-                data = sql_prov.fetch_recaudo_y_reincidencia(
-                    fecha_desde=d_desde,
-                    fecha_hasta=d_hasta,
-                    entidad_filter=ent_clean,
-                    group_by_entity=norm_group,
-                )
-                data["connected"] = True
-                data["compromisos"] = compromisos
-                return data
-            except Exception as err:
-                return {
-                    "connected": False,
-                    "error": str(err),
-                    "fecha_desde": d_desde.isoformat(),
-                    "fecha_hasta": d_hasta.isoformat(),
-                    "recaudo": {
-                        "resumen": {
-                            "total_facturas": 0,
-                            "valor_facturado": 0.0,
-                            "valor_glosado": 0.0,
-                            "saldo_actual": 0.0,
-                            "abonos_totales": 0.0,
-                            "recaudo_caja_periodo": 0.0,
-                            "traslados_pagos": 0.0,
-                            "notas_credito": 0.0,
-                            "recaudo_efectivo": 0.0,
-                            "tasa_recaudo_pct": 0.0,
-                        },
-                        "por_entidad": [],
-                        "facturas": [],
-                    },
-                    "reincidencia": [],
-                    "compromisos": compromisos,
-                }
-
-        return {
-            "connected": True,
-            "fecha_desde": d_desde.isoformat(),
-            "fecha_hasta": d_hasta.isoformat(),
-            "recaudo": {
-                "resumen": {
-                    "total_facturas": 0,
-                    "valor_facturado": 0.0,
-                    "valor_glosado": 0.0,
-                    "saldo_actual": 0.0,
-                    "abonos_totales": 0.0,
-                    "recaudo_caja_periodo": 0.0,
-                    "traslados_pagos": 0.0,
-                    "notas_credito": 0.0,
-                    "recaudo_efectivo": 0.0,
-                    "tasa_recaudo_pct": 0.0,
-                },
-                "por_entidad": [],
-                "facturas": [],
-            },
-            "reincidencia": [],
-            "compromisos": compromisos,
-        }
+        data = load_section(response, "fetch_recaudo_y_reincidencia", query, refresh)
+        return {**data, "connected": True, "compromisos": get_store().list_compromisos()}
 
     @web_app.get("/api/v1/glosas/compromisos")
     def list_compromisos(estado: str | None = Query(default=None)) -> dict[str, Any]:
-        return {"items": comp_store.list_compromisos(estado=estado)}
+        return {"items": get_store().list_compromisos(estado=estado)}
 
     @web_app.post("/api/v1/glosas/compromisos")
     def create_compromiso(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         try:
-            item = comp_store.create_compromiso(
+            item = get_store().create_compromiso(
                 causal=str(payload.get("causal") or ""),
                 centro_costo=str(payload.get("centro_costo") or ""),
                 responsable=str(payload.get("responsable") or ""),
@@ -1074,7 +924,7 @@ def create_app(
         compromiso_id: int,
         payload: dict[str, Any] = Body(...),
     ) -> dict[str, Any]:
-        updated = comp_store.update_compromiso(
+        updated = get_store().update_compromiso(
             compromiso_id=compromiso_id,
             estado=payload.get("estado"),
             responsable=payload.get("responsable"),
@@ -1087,126 +937,77 @@ def create_app(
 
     @web_app.delete("/api/v1/glosas/compromisos/{compromiso_id}")
     def delete_compromiso(compromiso_id: int) -> dict[str, Any]:
-        ok = comp_store.delete_compromiso(compromiso_id)
+        ok = get_store().delete_compromiso(compromiso_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Compromiso no encontrado")
         return {"deleted": True, "id": compromiso_id}
 
     @web_app.get("/api/v1/glosas/export/excel")
     def export_glosas_excel(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
     ) -> Response:
         """Descarga el libro Excel (.xlsx) oficial de 7 hojas."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-
-        report = report_svc.fetch_report(
-            periodicity=str(periodicity or "MENSUAL").strip().upper(),
-            fecha_desde=_clean_optional(fecha_desde, ignore_tokens=("",)),
-            fecha_hasta=_clean_optional(fecha_hasta, ignore_tokens=("",)),
-            entidad_filter=_clean_optional(entidad_filter),
-            mode=norm_mode,
-            group_by_entity=norm_group,
-        )
+        report = load_report(response, query, refresh)
         content = _export_bytes(report, report_exp.export_to_excel, ".xlsx")
         filename = f"Informe_Glosas_{report.periodicity}_{report.fecha_desde}_{report.fecha_hasta}.xlsx"
         return Response(
             content=content,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={
+                "X-Cache": response.headers["X-Cache"],
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
         )
 
     @web_app.get("/api/v1/glosas/export/pdf")
     def export_glosas_pdf(
-        periodicity: str = Query(default="MENSUAL"),
-        fecha_desde: str | None = Query(default=None),
-        fecha_hasta: str | None = Query(default=None),
-        entidad_filter: str | None = Query(default=None),
-        mode: str = Query(default="rolling"),
-        group_by_entity: str = Query(default="entidad"),
+        response: Response,
+        query: _ReportQuery = Depends(_report_query),
+        refresh: bool = False,
     ) -> Response:
         """Descarga el resumen ejecutivo PDF oficial."""
-        norm_mode = "calendar" if str(mode).strip().lower() == "calendar" else "rolling"
-        norm_group = "plan" if str(group_by_entity).strip().lower() == "plan" else "entidad"
-
-        report = report_svc.fetch_report(
-            periodicity=str(periodicity or "MENSUAL").strip().upper(),
-            fecha_desde=_clean_optional(fecha_desde, ignore_tokens=("",)),
-            fecha_hasta=_clean_optional(fecha_hasta, ignore_tokens=("",)),
-            entidad_filter=_clean_optional(entidad_filter),
-            mode=norm_mode,
-            group_by_entity=norm_group,
-        )
+        report = load_report(response, query, refresh)
         content = _export_bytes(report, report_exp.export_to_pdf, ".pdf")
         filename = f"Informe_Glosas_{report.periodicity}_{report.fecha_desde}_{report.fecha_hasta}.pdf"
         return Response(
             content=content,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={
+                "X-Cache": response.headers["X-Cache"],
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
         )
 
     @web_app.get("/api/v1/analytics/overview")
     def get_analytics_overview(
+        response: Response,
+        refresh: bool = False,
         codigo_eps: str | None = Query(default=None),
         days: str = Query(default="30"),
     ) -> dict[str, Any]:
-        """Obtiene resumen de Trazabilidad y Telemetria desde Mercurio (o modo offline)."""
+        """Obtiene resumen de Trazabilidad y Telemetria desde Mercurio."""
         eps_clean = _clean_optional(codigo_eps)
         days_clean = str(days or "30").strip().upper()
         desde_str: str | None = None
         if days_clean != "ALL" and days_clean.isdigit():
             desde_str = (date.today() - timedelta(days=int(days_clean))).isoformat()
 
-        try:
-            health = mercurio.check_health()
-        except Exception as err:
-            health = {"ok": False, "error": str(err)}
+        return cached(
+            response,
+            ("analytics", eps_clean, desde_str),
+            lambda: load_analytics(eps_clean, desde_str),
+            refresh,
+        )
 
-        if not health.get("ok"):
-            return {
-                "connected": False,
-                "status_message": str(health.get("error") or "Servidor Mercurio no disponible"),
-                "kpis": {
-                    "total_lotes": 0,
-                    "total_facturas": 0,
-                    "valor_total_objetado": 0.0,
-                    "tasa_homologacion_promedio": 0.0,
-                },
-                "eps": [],
-                "lotes": [],
-                "por_eps": [],
-                "metricas": [],
-            }
-
-        try:
-            eps_list = mercurio.get_eps() or []
-            lotes_resp = mercurio.get_lotes(
-                limit=200,
-                desde=desde_str,
-                codigo_eps=eps_clean,
-            ) or {}
-            lotes = list(lotes_resp.get("items") or [])
-            metricas = list(mercurio.get_metricas_resumen(desde=desde_str) or [])
-        except Exception as err:
-            return {
-                "connected": False,
-                "status_message": str(err),
-                "kpis": {
-                    "total_lotes": 0,
-                    "total_facturas": 0,
-                    "valor_total_objetado": 0.0,
-                    "tasa_homologacion_promedio": 0.0,
-                },
-                "eps": [],
-                "lotes": [],
-                "por_eps": [],
-                "metricas": [],
-            }
+    def load_analytics(eps_clean: str | None, desde_str: str | None) -> dict[str, Any]:
+        if not mercurio.check_health().get("ok"):
+            raise SqlUnavailableError("Mercurio no disponible.")
+        eps_list = mercurio.get_eps() or []
+        lotes_resp = mercurio.get_lotes(limit=200, desde=desde_str, codigo_eps=eps_clean) or {}
+        lotes = list(lotes_resp.get("items") or [])
+        metricas = list(mercurio.get_metricas_resumen(desde=desde_str) or [])
 
         total_lotes = len(lotes)
         total_facturas = sum(int(x.get("total_facturas") or 0) for x in lotes)
