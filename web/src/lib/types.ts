@@ -8,6 +8,13 @@ export type NavSectionKey =
   | "trazabilidad"
   | "telemetria";
 
+export interface LocalTableFilters {
+  search: string;
+  estado: string;
+  tipo_servicio: string;
+  motivo_general: string;
+}
+
 export interface HealthStatus {
   status: string;
   app_version: string;

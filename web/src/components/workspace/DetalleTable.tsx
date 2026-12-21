@@ -3,10 +3,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, X } from "lucide-react";
-import type { RegistroGlosa } from "@/lib/types";
+import type { LocalTableFilters, RegistroGlosa } from "@/lib/types";
 import { formatCop, formatInt, formatShortDate } from "@/lib/format";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { SeverityChip } from "@/components/ui/SeverityChip";
+import { SemaforoBadge } from "@/components/ui/SemaforoBadge";
 
 const MOTIVO_LABELS: Record<string, string> = {
   AU: "Autorizaciones",
@@ -191,6 +191,7 @@ export function DetalleTable({ state }: DetalleProps) {
     detalleMotivoOptions,
     detalleFiltered,
     rowKey,
+    selectedRecords,
     allVisibleSelected,
     toggleAllVisible,
     toggleRow,
@@ -286,6 +287,14 @@ export function DetalleTable({ state }: DetalleProps) {
             <th className="w-10 px-3 py-2.5 text-center">
               <button
                 type="button"
+                role="checkbox"
+                aria-checked={
+                  allVisibleSelected
+                    ? true
+                    : selectedRecords.length > 0
+                    ? "mixed"
+                    : false
+                }
                 onClick={toggleAllVisible}
                 aria-label="Seleccionar todos"
                 className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
@@ -294,7 +303,7 @@ export function DetalleTable({ state }: DetalleProps) {
                     : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
                 }`}
               >
-                {allVisibleSelected && <Check className="h-3 w-3" />}
+                {allVisibleSelected && <Check className="h-3 w-3" aria-hidden="true" />}
               </button>
             </th>
             <th className="px-3.5 py-2.5">N. Glosa / Ref</th>
@@ -330,6 +339,8 @@ export function DetalleTable({ state }: DetalleProps) {
                   <td className="px-3 py-2.5 text-center">
                     <button
                       type="button"
+                      role="checkbox"
+                      aria-checked={isSelected}
                       onClick={() => toggleRow(key)}
                       aria-label={`Seleccionar glosa ${rec.id_glosa}`}
                       className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
@@ -338,7 +349,7 @@ export function DetalleTable({ state }: DetalleProps) {
                           : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
                       }`}
                     >
-                      {isSelected && <Check className="h-3 w-3" />}
+                      {isSelected && <Check className="h-3 w-3" aria-hidden="true" />}
                     </button>
                   </td>
                   <td className="px-3.5 py-2.5">
@@ -407,26 +418,21 @@ export function DetalleTable({ state }: DetalleProps) {
                         value={rec.tipo_objecion || rec.estado_glosa || "-"}
                       />
                       {rec.semaforo_termino && (
-                        <span
+                        <SemaforoBadge
+                          value={rec.semaforo_termino}
+                          dias={
+                            rec.semaforo_termino === "VENCIDA"
+                              ? Math.abs(rec.dias_habiles_restantes ?? 0)
+                              : rec.semaforo_termino === "PROXIMA_A_VENCER"
+                              ? rec.dias_habiles_restantes ?? 0
+                              : rec.dias_habiles_restantes ?? 15
+                          }
                           title={
                             rec.fecha_vencimiento
                               ? `Vence: ${rec.fecha_vencimiento} (15 dias habiles)`
                               : undefined
                           }
-                          className={`inline-flex items-center rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${
-                            rec.semaforo_termino === "VENCIDA"
-                              ? "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/60 dark:text-rose-300"
-                              : rec.semaforo_termino === "PROXIMA_A_VENCER"
-                              ? "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/60 dark:text-amber-300"
-                              : "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/60 dark:text-emerald-300"
-                          }`}
-                        >
-                          {rec.semaforo_termino === "VENCIDA"
-                            ? `Vencida (${Math.abs(rec.dias_habiles_restantes ?? 0)}d)`
-                            : rec.semaforo_termino === "PROXIMA_A_VENCER"
-                            ? `Por vencer (${rec.dias_habiles_restantes ?? 0}d)`
-                            : `Al dia (${rec.dias_habiles_restantes ?? 15}d)`}
-                        </span>
+                        />
                       )}
                     </div>
                   </td>

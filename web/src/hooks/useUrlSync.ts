@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from "react";
 import type React from "react";
-import type { NavSectionKey } from "@/lib/types";
+import type { LocalTableFilters, NavSectionKey } from "@/lib/types";
 import type { SidebarActiveKey } from "@/components/WorkspaceSidebar";
 import type { ReportTableTab } from "@/components/DataWorkspaceTable";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import {
   DEFAULT_LOCAL_FILTERS,
   DEFAULT_QUERY,

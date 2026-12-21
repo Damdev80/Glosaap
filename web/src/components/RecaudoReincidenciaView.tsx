@@ -560,6 +560,7 @@ export function RecaudoReincidenciaView({
                         <td className="px-3 py-2 font-mono tabular-nums">{c.fecha_limite}</td>
                         <td className="px-3 py-2">
                           <select
+                            aria-label={`Cambiar estado del compromiso para ${c.causal}`}
                             value={c.estado}
                             onChange={(e) => void handleEstadoChange(c.id, e.target.value)}
                             className={`h-7 rounded-full border px-2.5 text-[11px] font-semibold outline-none ${
@@ -578,9 +579,10 @@ export function RecaudoReincidenciaView({
                             type="button"
                             onClick={() => void handleDelete(c.id)}
                             title="Eliminar compromiso"
+                            aria-label={`Eliminar compromiso ${c.causal}`}
                             className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-rose-500/15 hover:text-rose-500"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </td>
                       </tr>

@@ -14,6 +14,7 @@ import type { InventarioGestionResponse } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { DataBarCell } from "@/components/ui/DataBarCell";
+import { SemaforoBadge } from "@/components/ui/SemaforoBadge";
 
 interface GestionResultadosViewProps {
   data: InventarioGestionResponse | null;
@@ -23,21 +24,6 @@ interface GestionResultadosViewProps {
 }
 
 type SubTab = "pendiente" | "aceptacion" | "conciliacion";
-
-const SEMAFORO_BADGE: Record<string, { label: string; cls: string }> = {
-  VENCIDA: {
-    label: "Vencida",
-    cls: "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/50 dark:text-rose-300",
-  },
-  PROXIMA_A_VENCER: {
-    label: "Por vencer",
-    cls: "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300",
-  },
-  AL_DIA: {
-    label: "Al dia",
-    cls: "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/50 dark:text-emerald-300",
-  },
-};
 
 export function GestionResultadosView({
   data,
@@ -238,6 +224,7 @@ export function GestionResultadosView({
               className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
             <select
+              aria-label="Filtrar por término de 15 días"
               value={semaforoFilter}
               onChange={(e) => setSemaforoFilter(e.target.value)}
               className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-2 text-xs text-[var(--text-primary)] outline-none"
@@ -276,44 +263,42 @@ export function GestionResultadosView({
                     </td>
                   </tr>
                 ) : (
-                  filteredPendientes.map((item) => {
-                    const badge = SEMAFORO_BADGE[item.semaforo_termino || "AL_DIA"] || SEMAFORO_BADGE.AL_DIA;
-                    return (
-                      <tr key={`${item.id_glosa}-${item.numero_factura}`} className="hover:bg-[var(--bg-surface-1)]/60">
-                        <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
-                          {item.id_glosa}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-[var(--text-primary)]">
-                          {item.numero_factura}
-                        </td>
-                        <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
-                          {item.fecha_glosa}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
-                            {badge.label} ({item.dias_habiles_restantes ?? 0}d)
-                          </span>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="font-medium text-[var(--text-primary)]">{item.tipo_objecion}</div>
-                          <div className="text-[10px] text-[var(--text-muted)]">{item.estado_cxc}</div>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="font-medium text-[var(--text-primary)]">{item.entidad_eps}</div>
-                          <div className="font-mono text-[10px] text-[var(--text-muted)]">{item.nit_entidad}</div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
-                          {formatInt(item.items_pendientes)}
-                        </td>
-                        <td
-                          className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
-                          title={formatCop(item.valor_pendiente)}
-                        >
-                          {formatCopCompact(item.valor_pendiente)}
-                        </td>
-                      </tr>
-                    );
-                  })
+                  filteredPendientes.map((item) => (
+                    <tr key={`${item.id_glosa}-${item.numero_factura}`} className="hover:bg-[var(--bg-surface-1)]/60">
+                      <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
+                        {item.id_glosa}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[var(--text-primary)]">
+                        {item.numero_factura}
+                      </td>
+                      <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
+                        {item.fecha_glosa}
+                      </td>
+                      <td className="px-3 py-2">
+                        <SemaforoBadge
+                          value={item.semaforo_termino}
+                          dias={item.dias_habiles_restantes ?? 0}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="font-medium text-[var(--text-primary)]">{item.tipo_objecion}</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">{item.estado_cxc}</div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="font-medium text-[var(--text-primary)]">{item.entidad_eps}</div>
+                        <div className="font-mono text-[10px] text-[var(--text-muted)]">{item.nit_entidad}</div>
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {formatInt(item.items_pendientes)}
+                      </td>
+                      <td
+                        className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+                        title={formatCop(item.valor_pendiente)}
+                      >
+                        {formatCopCompact(item.valor_pendiente)}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>

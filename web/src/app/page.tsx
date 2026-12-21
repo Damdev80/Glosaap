@@ -6,6 +6,7 @@ import type {
   AnalyticsOverviewResponse,
   DevolucionesResponse,
   InventarioGestionResponse,
+  LocalTableFilters,
   NavSectionKey,
   RecaudoReincidenciaResponse,
 } from "@/lib/types";
@@ -34,7 +35,6 @@ import { AppTopBar } from "@/components/shell/AppTopBar";
 import { ExportToasts, ShortcutsDialog } from "@/components/shell/Overlays";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { buildQueryParams, SQL_DOWN_TITLE } from "@/hooks/requestUtils";
 import { DEFAULT_LOCAL_FILTERS, DEFAULT_QUERY } from "@/hooks/reportConstants";
 import { useReportData } from "@/hooks/useReportData";

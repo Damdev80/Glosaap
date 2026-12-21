@@ -9,10 +9,9 @@ import {
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
 } from "recharts";
-import type { GlosasReportResponse } from "@/lib/types";
+import type { GlosasReportResponse, LocalTableFilters } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt, formatPct } from "@/lib/format";
 import { MOTIVO_HEX } from "@/lib/badges";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { SeverityChip } from "@/components/ui/SeverityChip";
 import { DataBarCell } from "@/components/ui/DataBarCell";
 import { NO_SUM } from "@/components/workspace/shared";
