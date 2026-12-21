@@ -204,6 +204,8 @@ def build_main_executable():
 
         # Garantizar inclusión del binario C de pyodbc para consultas SQL Server (DGH)
         "--hidden-import", "pyodbc",
+        "--collect-submodules", "app.service.dgh_sql",
+        "--collect-submodules", "app.service.glosas_report",
         
         # Archivo principal
         "main.py"

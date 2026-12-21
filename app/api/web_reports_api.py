@@ -22,7 +22,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.cache import TTLCache
-from app.config.settings import APP_VERSION
+from app.config.settings import APP_VERSION, logger
 from app.service.compromisos_store import CompromisosStore
 from app.service.glosapp_api_client import api_client as default_mercurio_client
 from app.service.glosas_report_exporter import (
@@ -666,8 +666,8 @@ def _export_bytes(
         if os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("No se pudo eliminar el informe temporal (%s)", type(exc).__name__)
 
 
 def create_app(
@@ -699,6 +699,7 @@ def create_app(
         try:
             value, hit = results.get_or_load(key, loader, refresh=refresh)
         except Exception as exc:
+            logger.warning("No se pudo cargar el informe solicitado (%s)", type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail={"code": "SQL_UNAVAILABLE", "message": "El origen de datos no está disponible. Intente más tarde."},
@@ -771,6 +772,7 @@ def create_app(
                 "latest_date": raw_sql.get("latest_date"),
             }
         except Exception as err:
+            logger.warning("Falló la verificación de SQL (%s)", type(err).__name__)
             sql_status["message"] = str(err)
 
         mercurio_status: dict[str, Any] = {"ok": False, "error": None}
@@ -782,6 +784,7 @@ def create_app(
                 "error": raw_merc.get("error"),
             }
         except Exception as err:
+            logger.warning("Falló la verificación de Mercurio (%s)", type(err).__name__)
             mercurio_status["error"] = str(err)
 
         return {

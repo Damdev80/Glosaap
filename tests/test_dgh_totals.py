@@ -44,7 +44,7 @@ def sql(monkeypatch):
     cursor = Cursor()
     driver = Mock()
     driver.connect.return_value.cursor.return_value = cursor
-    monkeypatch.setattr(dgh, "pyodbc", driver)
+    monkeypatch.setattr("app.service.dgh_sql.provider.pyodbc", driver)
     provider = dgh.DghSqlGlosasProvider()
     monkeypatch.setattr(provider, "build_connection_string", lambda: "fake")
     return provider, cursor

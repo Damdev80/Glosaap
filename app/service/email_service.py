@@ -16,6 +16,20 @@ from app.service.processors.previsora_processor import PrevisoraProcessor
 from app.service.processors.sanitas_processor import SanitasProcessor
 
 
+def _sumar_columna_previsora(detalle_df: pd.DataFrame, columna: str) -> float:
+    """Cuenta entradas no nulas rechazadas sin registrar los datos de las facturas."""
+    try:
+        valores = detalle_df[columna]
+        numericos = pd.to_numeric(valores, errors="coerce")
+        rechazados = int((valores.notna() & numericos.isna()).sum())
+        if rechazados:
+            logger.warning("Previsora: %d valores numéricos rechazados en %s", rechazados, columna)
+        return float(numericos.fillna(0).sum())
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        logger.warning("Previsora: no se pudo sumar %s (%s)", columna, type(exc).__name__)
+        return 0.0
+
+
 class EmailService:
     """Servicio principal para gestionar correos electrónicos"""
 
@@ -109,7 +123,7 @@ class EmailService:
             if os.path.exists(network_path):
                 logger.debug("Ruta de red accesible: %s", network_path)
                 return network_path
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.warning("Red no accesible (%s), usando local: %s", e, fallback_path)
 
         # Fallback a ruta local
@@ -123,7 +137,8 @@ class EmailService:
             try:
                 os.makedirs(tmp_dir, exist_ok=True)
                 return tmp_dir
-            except Exception:
+            except (OSError, TypeError, ValueError):
+                logger.warning("No se pudo crear el directorio temporal de salida")
                 return fallback_path
 
     def connect(self, email, password, server="imap.gmail.com", port=993):
@@ -562,13 +577,14 @@ class EmailService:
         output_dir = self.coosalud_output_dir
         try:
             os.makedirs(output_dir, exist_ok=True)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudo crear directorio Coosalud %s: %s", output_dir, exc)
 
         # Registrar archivos existentes para detectar los generados en esta corrida
         try:
             archivos_previos = set(os.listdir(output_dir)) if os.path.exists(output_dir) else set()
-        except Exception:
+        except (OSError, TypeError, ValueError):
+            logger.warning("No se pudieron listar los archivos previos de Coosalud")
             archivos_previos = set()
 
         try:
@@ -616,7 +632,7 @@ class EmailService:
                 output_file = max(consolidados, key=os.path.getmtime)
             if objeciones:
                 objeciones_file = max(objeciones, key=os.path.getmtime)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudieron localizar archivos generados: %s", exc)
 
         # Construir resumen compatible con procesar_mutualser
@@ -633,7 +649,8 @@ class EmailService:
             codigos_homologados = 0
             if detalle_df is not None and "Codigo homologado DGH" in detalle_df.columns:
                 codigos_homologados = int((detalle_df["Codigo homologado DGH"] != "").sum())
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            logger.warning("No se pudieron calcular facturas y códigos de Coosalud (%s)", type(exc).__name__)
             facturas_unicas = 0
             codigos_homologados = 0
 
@@ -647,16 +664,16 @@ class EmailService:
                     try:
                         val_fact = float(detalle_df[c].apply(self.coosalud_processor._obtener_valor_numerico).sum())
                         break
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("No se pudo sumar el valor facturado de Coosalud (%s)", type(exc).__name__)
             for c in detalle_df.columns:
                 c_str = str(c).lower()
                 if "valor" in c_str and ("glos" in c_str or "obj" in c_str):
                     try:
                         val_obj = float(detalle_df[c].apply(self.coosalud_processor._obtener_valor_numerico).sum())
                         break
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("No se pudo sumar el valor objetado de Coosalud (%s)", type(exc).__name__)
 
         resumen = {
             'total_registros': total_detalles,
@@ -741,13 +758,14 @@ class EmailService:
         output_dir = self.sanitas_output_dir
         try:
             os.makedirs(output_dir, exist_ok=True)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudo crear directorio Sanitas %s: %s", output_dir, exc)
 
         # Registrar archivos existentes para detectar los generados en esta corrida
         try:
             archivos_previos = set(os.listdir(output_dir)) if os.path.exists(output_dir) else set()
-        except Exception:
+        except (OSError, TypeError, ValueError):
+            logger.warning("No se pudieron listar los archivos previos de Sanitas")
             archivos_previos = set()
 
         # Si email_date no se pasó explícito, intentar rescatarlo de los metadatos de los archivos
@@ -805,7 +823,7 @@ class EmailService:
                 output_file = max(consolidados, key=os.path.getmtime)
             if objeciones:
                 objeciones_file = max(objeciones, key=os.path.getmtime)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudieron localizar archivos generados: %s", exc)
 
         # Construir resumen compatible con procesar_mutualser/procesar_cosalud
@@ -819,7 +837,8 @@ class EmailService:
             codigos_homologados = 0
             if detalle_df is not None and "SLNSERPRO" in detalle_df.columns:
                 codigos_homologados = int((detalle_df["SLNSERPRO"] != "").sum())
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            logger.warning("No se pudieron calcular facturas y códigos de Sanitas (%s)", type(exc).__name__)
             facturas_unicas = 0
             codigos_homologados = 0
 
@@ -871,7 +890,8 @@ class EmailService:
         if archivos is None:
             try:
                 archivos = self.attachment_service.get_session_pdf_files()
-            except Exception:
+            except Exception as exc:
+                logger.warning("No se pudieron consultar los PDF de la sesión (%s)", type(exc).__name__)
                 archivos = [
                     f for f in self.attachment_service.get_session_files()
                     if str(f).lower().endswith('.pdf')
@@ -897,12 +917,13 @@ class EmailService:
         output_dir = self.previsora_output_dir
         try:
             os.makedirs(output_dir, exist_ok=True)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudo crear directorio Previsora %s: %s", output_dir, exc)
 
         try:
             archivos_previos = set(os.listdir(output_dir)) if os.path.exists(output_dir) else set()
-        except Exception:
+        except (OSError, TypeError, ValueError):
+            logger.warning("No se pudieron listar los archivos previos de Previsora")
             archivos_previos = set()
 
         try:
@@ -950,7 +971,7 @@ class EmailService:
             ]
             if objeciones:
                 objeciones_file = max(objeciones, key=os.path.getmtime)
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("No se pudieron localizar archivos generados: %s", exc)
 
         try:
@@ -961,7 +982,8 @@ class EmailService:
             codigos_homologados = 0
             if detalle_df is not None and "SLNSERPRO" in detalle_df.columns:
                 codigos_homologados = int((detalle_df["SLNSERPRO"] != "").sum())
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            logger.warning("No se pudieron calcular facturas y códigos de Previsora (%s)", type(exc).__name__)
             facturas_unicas = 0
             codigos_homologados = 0
 
@@ -969,20 +991,11 @@ class EmailService:
         val_obj = 0.0
         if detalle_df is not None and not detalle_df.empty:
             if "VALOR_FACTURA" in detalle_df.columns:
-                try:
-                    val_fact = float(pd.to_numeric(detalle_df["VALOR_FACTURA"], errors="coerce").fillna(0).sum())
-                except Exception:
-                    pass
+                val_fact = _sumar_columna_previsora(detalle_df, "VALOR_FACTURA")
             if "CROVALOBJ" in detalle_df.columns:
-                try:
-                    val_obj = float(pd.to_numeric(detalle_df["CROVALOBJ"], errors="coerce").fillna(0).sum())
-                except Exception:
-                    pass
+                val_obj = _sumar_columna_previsora(detalle_df, "CROVALOBJ")
             elif "VALOR_GLOSA" in detalle_df.columns:
-                try:
-                    val_obj = float(pd.to_numeric(detalle_df["VALOR_GLOSA"], errors="coerce").fillna(0).sum())
-                except Exception:
-                    pass
+                val_obj = _sumar_columna_previsora(detalle_df, "VALOR_GLOSA")
 
         resumen = {
             'total_registros': total,

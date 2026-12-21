@@ -300,7 +300,7 @@ class TestExternalGlosasReportService:
         fake_conn = MagicMock()
         fake_conn.cursor.return_value = fake_cursor
 
-        with patch("app.service.dgh_sql_provider.pyodbc") as mock_pyodbc:
+        with patch("app.service.dgh_sql.provider.pyodbc") as mock_pyodbc:
             mock_pyodbc.drivers.return_value = ["ODBC Driver 18 for SQL Server"]
             mock_pyodbc.connect.return_value = fake_conn
 
@@ -363,7 +363,7 @@ class TestExternalGlosasReportService:
         fake_conn = MagicMock()
         fake_conn.cursor.return_value = fake_cursor
 
-        with patch("app.service.dgh_sql_provider.pyodbc") as mock_pyodbc:
+        with patch("app.service.dgh_sql.provider.pyodbc") as mock_pyodbc:
             mock_pyodbc.drivers.return_value = ["ODBC Driver 18 for SQL Server"]
             mock_pyodbc.connect.return_value = fake_conn
 
