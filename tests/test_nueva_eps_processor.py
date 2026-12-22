@@ -87,9 +87,9 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
     rad_path = tmp_path / "NuevaEPS_SABI_radicacion_test.xlsx"
     pd.DataFrame(
         [
-            {"numero_factura": "FC798676", "valor_objecion": "933040.00"},
-            {"numero_factura": "FC803625", "valor_objecion": "43510.00"},
-            {"numero_factura": "FC803626", "valor_objecion": "120000.00"},
+            {"numero_factura": "FC798676", "valor_objecion": "933040.00", "fecha_notificacion": "2026-09-20 08:15:00"},
+            {"numero_factura": "FC803625", "valor_objecion": "43510.00", "fecha_notificacion": "2026-09-21"},
+            {"numero_factura": "FC803626", "valor_objecion": "120000.00", "fecha_notificacion": ""},
         ]
     ).to_excel(rad_path, index=False)
 
@@ -180,3 +180,11 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
         assert valor["IDRIPS"] in (None, "")
         assert valor["CROCLAOBJ"] == 0
         assert valor["CROOBSERV"] == "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
+    # CROFECOBJ = fecha_notificacion del reporte de radicacion (no la fecha de respuesta).
+    fechas = {
+        ws.cell(f, esperadas.index("CRNCXC") + 1).value: ws.cell(f, esperadas.index("CROFECOBJ") + 1).value
+        for f in range(2, ws.max_row + 1)
+    }
+    assert fechas["FC0000798676"] == "20/09/2026"
+    assert fechas["FC0000803625"] == "21/09/2026"
+    assert fechas["FC0000803626"] in (None, "")

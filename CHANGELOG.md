@@ -6,6 +6,13 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.4] - 2026-12-22
+
+### 🐛 Correcciones
+- **Objeciones Nueva EPS, `CROFECOBJ`**: ahora sale de `fecha_notificacion` del reporte de radicación de SABI, cruzada por número de factura. Antes usaba `fecha_respuesta_glosa` del reporte de glosas. Si falta el reporte de radicación o la factura no tiene fecha, queda vacía y se registra en el log.
+
+---
+
 ## [0.17.3] - 2026-12-22
 
 ### 🐛 Correcciones

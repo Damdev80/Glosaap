@@ -160,6 +160,30 @@ class NuevaEpsProcessor(BaseProcessor):
             data["radicacion"] = _read_sabi_table(rad_path)
         return data
 
+    def _fechas_notificacion_por_factura(self, df_rad: pd.DataFrame | None) -> dict[str, str]:
+        """Mapa factura -> fecha_notificacion (D/M/A) del reporte de radicacion.
+
+        Si una factura aparece varias veces, usa la primera fecha no vacia.
+        """
+        if df_rad is None or df_rad.empty:
+            return {}
+        cols = {str(c).strip().lower(): c for c in df_rad.columns}
+        col_fac, col_fecha = cols.get("numero_factura"), cols.get("fecha_notificacion")
+        if col_fac is None or col_fecha is None:
+            logger.warning(
+                "Reporte de radicacion Nueva EPS sin columna 'numero_factura' o "
+                "'fecha_notificacion'; CROFECOBJ queda vacio"
+            )
+            return {}
+        fechas: dict[str, str] = {}
+        for fac, fecha in zip(df_rad[col_fac], df_rad[col_fecha], strict=True):
+            clave = str(fac or "").strip().upper()
+            if clave and clave not in fechas:
+                valor = self._formatear_fecha_dmy(fecha)
+                if valor:
+                    fechas[clave] = valor
+        return fechas
+
     def _lookup_homologador(self, codigo_servicio: str) -> str:
         raw = str(codigo_servicio or "").strip().upper()
         if raw in self._homologador_exact:
@@ -444,12 +468,25 @@ class NuevaEpsProcessor(BaseProcessor):
         df_obj["CDCONSEC"] = ""
         df_obj["CDFECDOC"] = ""
         df_obj["CRNCXC"] = df_clean["numero_factura"].apply(self._formatear_crncxc)
-        fec_col = (
-            "fecha_respuesta_glosa"
-            if "fecha_respuesta_glosa" in df_clean.columns
-            else "fecha_radicacion"
+        # CROFECOBJ = fecha_notificacion del reporte de radicacion (por factura).
+        fechas_notif = self._fechas_notificacion_por_factura(df_rad)
+        df_obj["CROFECOBJ"] = df_clean["numero_factura"].map(
+            lambda f: fechas_notif.get(str(f or "").strip().upper(), "")
         )
-        df_obj["CROFECOBJ"] = df_clean[fec_col].apply(self._formatear_fecha_dmy)
+        sin_fecha = sorted(
+            {
+                str(f or "").strip()
+                for f, fecha in zip(df_clean["numero_factura"], df_obj["CROFECOBJ"], strict=True)
+                if not fecha
+            }
+        )
+        if sin_fecha:
+            logger.warning(
+                "Nueva EPS: %d factura(s) sin fecha_notificacion en el reporte de "
+                "radicacion; CROFECOBJ queda vacio: %s",
+                len(sin_fecha),
+                ", ".join(sin_fecha[:20]) + (" ..." if len(sin_fecha) > 20 else ""),
+            )
         df_obj["CROREFERE"] = ""
         df_obj["CROOBSERV"] = CROOBSERV_NUEVA_EPS
         df_obj["CROCLAOBJ"] = 0
