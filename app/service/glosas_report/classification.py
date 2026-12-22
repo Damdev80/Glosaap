@@ -1,7 +1,19 @@
 """Clasificación de motivos, causas y tipos de servicio."""
 from __future__ import annotations
 
+import unicodedata
+from typing import Any
+
 from .model import CATEGORIA_CAUSAL_MAP, MOTIVO_GENERAL_MAP, VALID_SERVICE_TYPES
+
+
+def es_devolucion(record: dict[str, Any], motivo_general_codigo: str) -> bool:
+    """El tipo explícito prevalece sobre el motivo general ya clasificado."""
+    tipo = str(record.get("TipoObjecion") or "").strip() or str(record.get("tipo_objecion") or "").strip()
+    if not tipo:
+        return motivo_general_codigo == "DE"
+    normalizado = unicodedata.normalize("NFD", tipo.casefold())
+    return "".join(c for c in normalizado if not unicodedata.combining(c)) == "devolucion"
 
 
 def classify_categoria_causal(codigo_motivo_general: str) -> str:

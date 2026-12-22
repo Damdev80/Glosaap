@@ -8,6 +8,13 @@ export type NavSectionKey =
   | "trazabilidad"
   | "telemetria";
 
+export interface LocalTableFilters {
+  search: string;
+  estado: string;
+  tipo_servicio: string;
+  motivo_general: string;
+}
+
 export interface HealthStatus {
   status: string;
   app_version: string;
@@ -44,10 +51,11 @@ export interface ReportKpis {
   valor_total_glosado: number;
   porcentaje_glosado: number;
   promedio_por_glosa: number;
-  valor_glosas?: number;
-  valor_devoluciones?: number;
+  valor_total_objetado: number;
+  valor_glosas: number;
+  valor_devoluciones: number;
   cantidad_glosas_netas?: number;
-  cantidad_devoluciones?: number;
+  cantidad_devoluciones: number;
   cantidad_vencidas?: number;
   cantidad_por_vencer?: number;
   valor_en_riesgo_vencimiento?: number;
@@ -415,6 +423,7 @@ export interface RecaudoEntidadItem {
   facturas: number;
   valor_facturado: number;
   valor_glosado: number;
+  valor_devuelto?: number;
   saldo_actual: number;
   abonos_totales: number;
   recaudo_caja_periodo: number;
@@ -469,6 +478,7 @@ export interface RecaudoReincidenciaResponse {
       total_facturas: number;
       valor_facturado: number;
       valor_glosado: number;
+      valor_devuelto?: number;
       saldo_actual: number;
       abonos_totales: number;
       recaudo_caja_periodo: number;

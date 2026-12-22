@@ -40,7 +40,7 @@ export function ShortcutsDialog({ open, reducedMotion, onClose }: ShortcutsDialo
                 aria-label="Cerrar ayuda"
                 className="focus-ring-clinical rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
             <div className="space-y-2">
@@ -102,7 +102,7 @@ export function ExportToasts({
               aria-label="Cerrar aviso"
               className="focus-ring-clinical rounded-lg p-0.5 hover:opacity-80"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </motion.div>
         )}

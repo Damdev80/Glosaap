@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Bookmark,
@@ -11,9 +11,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { AvailableFilters, EntidadCatalogoNit } from "@/lib/types";
+import type {
+  AvailableFilters,
+  EntidadCatalogoNit,
+  LocalTableFilters,
+} from "@/lib/types";
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { SeverityChip } from "@/components/ui/SeverityChip";
 import {
   TRANSITION_FAST,
@@ -89,6 +92,8 @@ export function FilterBar({
   onResetAll,
 }: FilterBarProps) {
   const reducedMotion = usePrefersReducedMotion();
+  const drawerFieldId = useId();
+  const viewsContainerRef = useRef<HTMLDivElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [viewsOpen, setViewsOpen] = useState(false);
   const [newViewName, setNewViewName] = useState("");
@@ -117,6 +122,20 @@ export function FilterBar({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen, viewsOpen]);
+
+  useEffect(() => {
+    if (!viewsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (
+        viewsContainerRef.current &&
+        !viewsContainerRef.current.contains(e.target as Node)
+      ) {
+        setViewsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [viewsOpen]);
 
   const persistViews = (next: SavedFilterView[]) => {
     setCustomViews(next);
@@ -248,7 +267,7 @@ export function FilterBar({
           </select>
 
           {/* Mis vistas popover trigger */}
-          <div className="relative">
+          <div ref={viewsContainerRef} className="relative">
             <button
               type="button"
               onClick={() => setViewsOpen((p) => !p)}
@@ -316,9 +335,10 @@ export function FilterBar({
                     <button
                       type="submit"
                       title="Guardar vista actual"
+                      aria-label="Guardar vista actual"
                       className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 text-[11px] font-semibold text-white hover:bg-[var(--accent-hover)]"
                     >
-                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </form>
                 </motion.div>
@@ -416,10 +436,14 @@ export function FilterBar({
 
               <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-mode`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Calculo de fechas
                   </label>
                   <select
+                    id={`${drawerFieldId}-mode`}
                     value={query.mode}
                     onChange={(e) =>
                       onQueryChange({ mode: e.target.value as "rolling" | "calendar" })
@@ -433,10 +457,14 @@ export function FilterBar({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                    <label
+                      htmlFor={`${drawerFieldId}-desde`}
+                      className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                    >
                       Desde
                     </label>
                     <input
+                      id={`${drawerFieldId}-desde`}
                       type="date"
                       value={query.fecha_desde}
                       onChange={(e) =>
@@ -449,10 +477,14 @@ export function FilterBar({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                    <label
+                      htmlFor={`${drawerFieldId}-hasta`}
+                      className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                    >
                       Hasta
                     </label>
                     <input
+                      id={`${drawerFieldId}-hasta`}
                       type="date"
                       value={query.fecha_hasta}
                       onChange={(e) =>
@@ -467,10 +499,14 @@ export function FilterBar({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-entidad`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Entidad / EPS (NIT)
                   </label>
                   <select
+                    id={`${drawerFieldId}-entidad`}
                     value={query.entidad_filter}
                     onChange={(e) => onQueryChange({ entidad_filter: e.target.value })}
                     className="focus-ring-clinical h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-1)] px-3 text-xs font-medium text-[var(--text-primary)]"
@@ -485,10 +521,14 @@ export function FilterBar({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-agrupacion`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Agrupacion inicial
                   </label>
                   <select
+                    id={`${drawerFieldId}-agrupacion`}
                     value={query.group_by_entity}
                     onChange={(e) =>
                       onQueryChange({
@@ -503,10 +543,14 @@ export function FilterBar({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-estado`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Estado de Glosa
                   </label>
                   <select
+                    id={`${drawerFieldId}-estado`}
                     value={localFilters.estado}
                     onChange={(e) => onLocalFiltersChange({ estado: e.target.value })}
                     className="focus-ring-clinical h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-1)] px-3 text-xs font-medium text-[var(--text-primary)]"
@@ -521,10 +565,14 @@ export function FilterBar({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-tipo-servicio`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Tipo de Servicio
                   </label>
                   <select
+                    id={`${drawerFieldId}-tipo-servicio`}
                     value={localFilters.tipo_servicio}
                     onChange={(e) =>
                       onLocalFiltersChange({ tipo_servicio: e.target.value })
@@ -541,10 +589,14 @@ export function FilterBar({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                  <label
+                    htmlFor={`${drawerFieldId}-motivo-general`}
+                    className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[var(--text-muted)]"
+                  >
                     Motivo General
                   </label>
                   <select
+                    id={`${drawerFieldId}-motivo-general`}
                     value={localFilters.motivo_general}
                     onChange={(e) =>
                       onLocalFiltersChange({ motivo_general: e.target.value })

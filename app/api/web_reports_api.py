@@ -25,6 +25,7 @@ from app.api.cache import TTLCache
 from app.config.settings import APP_VERSION, logger
 from app.service.compromisos_store import CompromisosStore
 from app.service.glosapp_api_client import api_client as default_mercurio_client
+from app.service.glosas_report.classification import es_devolucion
 from app.service.glosas_report_exporter import (
     ExternalGlosasReportData,
     PeriodRangeCalculator,
@@ -85,7 +86,7 @@ def _report_query(
 def _enrich_and_collect_filters(
     registros: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Enriquece los registros con motivo general y extrae las opciones de filtro."""
+    """Enriquece las glosas del informe y extrae las opciones de filtro del detalle."""
     enriched: list[dict[str, Any]] = []
     estados_set: set[str] = set()
     tipos_set: set[str] = set()
@@ -94,19 +95,13 @@ def _enrich_and_collect_filters(
     hoy = date.today()
 
     for rec in registros:
+        cod_mot, lbl_mot = classify_motivo_general(
+            rec.get("MotivoGeneralCodigo") or rec.get("motivo_general_codigo") or rec.get("codigo_glosa") or ""
+        )
+        if es_devolucion(rec, cod_mot):
+            continue
         item = dict(rec)
-        cod_mot, lbl_mot = classify_motivo_general(item.get("motivo_general_codigo") or item.get("codigo_glosa") or "")
         cat_causal = classify_categoria_causal(cod_mot)
-        tipo_obj = str(
-            item.get("tipo_objecion")
-            or item.get("TipoObjecion")
-            or ("Devolucion" if cod_mot == "DE" else "Glosa")
-        ).strip()
-        estado_cxc = str(
-            item.get("estado_cxc")
-            or item.get("EstadoObjecionCXC")
-            or ("Factura Devuelta" if tipo_obj == "Devolucion" else "Glosa Inicial")
-        ).strip()
         venc = calcular_vencimiento_glosa(
             item.get("fecha_glosa"),
             hoy=hoy,
@@ -117,8 +112,6 @@ def _enrich_and_collect_filters(
         item["motivo_general_codigo"] = cod_mot
         item["motivo_general_label"] = lbl_mot
         item["categoria_causal"] = cat_causal
-        item["tipo_objecion"] = tipo_obj
-        item["estado_cxc"] = estado_cxc
         item["fecha_vencimiento"] = venc["fecha_vencimiento"]
         item["dias_habiles_transcurridos"] = venc["dias_habiles_transcurridos"]
         item["dias_habiles_restantes"] = venc["dias_habiles_restantes"]
@@ -143,7 +136,7 @@ def _enrich_and_collect_filters(
             {"codigo": code, "label": motivos_map[code]}
             for code in sorted(motivos_map.keys())
         ],
-        "tipos_objecion": ["Glosa", "Devolucion"],
+        "tipos_objecion": ["Glosa"] if enriched else [],
         "semaforos_termino": ["VENCIDA", "PROXIMA_A_VENCER", "AL_DIA"],
     }
     return enriched, available_filters
@@ -237,32 +230,50 @@ _MONTH_ABBR = {
 }
 
 
+def _parse_iso_date(value: Any) -> date | None:
+    """Fecha ISO (YYYY-MM-DD...) o None si no se puede interpretar."""
+    try:
+        return date.fromisoformat(str(value or "").strip()[:10])
+    except ValueError:
+        return None
+
+
 def _build_monthly_differences(
     enriched: list[dict[str, Any]],
+    fecha_desde: date | None,
+    fecha_hasta: date | None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Agrupa registros por mes (YYYY-MM) y calcula variaciones mes contra mes."""
+    """Compara meses calendario consecutivos del corte, incluso sin glosas."""
     buckets: dict[str, dict[str, Any]] = {}
+    if fecha_desde is None or fecha_hasta is None:
+        # Corte no interpretable: usar el rango de meses presentes en los registros.
+        meses = sorted(
+            m for m in (str(r.get("fecha_glosa") or "").strip()[:7] for r in enriched)
+            if len(m) == 7 and m[4] == "-" and m[:4].isdigit() and m[5:] in _MONTH_ABBR
+        )
+        fecha_desde = date.fromisoformat(f"{meses[0]}-01") if meses else None
+        fecha_hasta = date.fromisoformat(f"{meses[-1]}-01") if meses else None
+    if fecha_desde is not None and fecha_hasta is not None and fecha_desde > fecha_hasta:
+        fecha_desde, fecha_hasta = fecha_hasta, fecha_desde
+    inicio = fecha_desde.year * 12 + fecha_desde.month - 1 if fecha_desde else 0
+    fin = fecha_hasta.year * 12 + fecha_hasta.month - 1 if fecha_hasta else -1
+    for indice in range(inicio, fin + 1):
+        year, month_zero = divmod(indice, 12)
+        month = f"{month_zero + 1:02d}"
+        buckets[f"{year:04d}-{month}"] = {
+            "mes_label": f"{_MONTH_ABBR[month]} {year}",
+            "cantidad_glosas": 0,
+            "_facturas": set(),
+            "total_valor_glosado": 0.0,
+            "_ent_vals": {},
+            "_mot_vals": {},
+        }
+
     for rec in enriched:
-        raw_date = str(rec.get("fecha_glosa") or "").strip()
-        if len(raw_date) < 7 or raw_date[4] != "-":
+        ym = str(rec.get("fecha_glosa") or "").strip()[:7]
+        b = buckets.get(ym)
+        if b is None:
             continue
-        ym = raw_date[:7]
-        year, month = ym[:4], ym[5:7]
-        if not (year.isdigit() and month in _MONTH_ABBR):
-            continue
-
-        if ym not in buckets:
-            buckets[ym] = {
-                "mes": ym,
-                "mes_label": f"{_MONTH_ABBR[month]} {year}",
-                "cantidad_glosas": 0,
-                "_facturas": set(),
-                "total_valor_glosado": 0.0,
-                "_ent_vals": {},
-                "_mot_vals": {},
-            }
-
-        b = buckets[ym]
         val = float(rec.get("valor_glosado") or 0.0)
         fac = str(rec.get("numero_factura") or "").strip()
         ent = str(rec.get("entidad_eps") or "SIN ENTIDAD").strip()
@@ -279,8 +290,7 @@ def _build_monthly_differences(
     rows: list[dict[str, Any]] = []
     prev_row: dict[str, Any] | None = None
 
-    for ym in sorted(buckets.keys()):
-        b = buckets[ym]
+    for ym, b in buckets.items():
         cant = int(b["cantidad_glosas"])
         facs = len(b["_facturas"])
         val = round(float(b["total_valor_glosado"]), 2)
@@ -540,7 +550,9 @@ def _serialize_report(
 ) -> dict[str, Any]:
     """Serializa el reporte completo + registros filtrados y paginados a JSON."""
     enriched, available_filters = _enrich_and_collect_filters(report.registros)
-    diferencias_mensuales, diferencias_resumen = _build_monthly_differences(enriched)
+    diferencias_mensuales, diferencias_resumen = _build_monthly_differences(
+        enriched, _parse_iso_date(report.fecha_desde), _parse_iso_date(report.fecha_hasta)
+    )
     centros_enriquecidos = _attach_centro_costo_breakdowns(
         report.resumen_por_centro_costo, enriched
     )
@@ -554,24 +566,6 @@ def _serialize_report(
         semaforo_termino=semaforo_termino,
     )
 
-    valor_glosas = round(
-        sum(
-            float(r.get("valor_glosado") or 0.0)
-            for r in enriched
-            if r.get("tipo_objecion") != "Devolucion"
-        ),
-        2,
-    )
-    valor_devoluciones = round(
-        sum(
-            float(r.get("valor_glosado") or 0.0)
-            for r in enriched
-            if r.get("tipo_objecion") == "Devolucion"
-        ),
-        2,
-    )
-    cantidad_devoluciones = sum(1 for r in enriched if r.get("tipo_objecion") == "Devolucion")
-    cantidad_glosas_netas = len(enriched) - cantidad_devoluciones
     cantidad_vencidas = sum(1 for r in enriched if r.get("semaforo_termino") == "VENCIDA")
     cantidad_por_vencer = sum(
         1 for r in enriched if r.get("semaforo_termino") == "PROXIMA_A_VENCER"
@@ -620,10 +614,11 @@ def _serialize_report(
             "valor_total_glosado": report.valor_total_glosado,
             "porcentaje_glosado": report.porcentaje_glosado,
             "promedio_por_glosa": report.promedio_por_glosa,
-            "valor_glosas": valor_glosas,
-            "valor_devoluciones": valor_devoluciones,
-            "cantidad_glosas_netas": cantidad_glosas_netas,
-            "cantidad_devoluciones": cantidad_devoluciones,
+            "valor_glosas": report.valor_total_glosado,
+            "valor_devoluciones": report.valor_devoluciones,
+            "valor_total_objetado": report.valor_total_objetado,
+            "cantidad_glosas_netas": report.total_glosas,
+            "cantidad_devoluciones": report.cantidad_devoluciones,
             "cantidad_vencidas": cantidad_vencidas,
             "cantidad_por_vencer": cantidad_por_vencer,
             "valor_en_riesgo_vencimiento": valor_en_riesgo,

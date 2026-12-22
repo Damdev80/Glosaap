@@ -1,5 +1,5 @@
 import type { ReportQueryState } from "@/components/ReportFiltersBar";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
+import type { LocalTableFilters } from "@/lib/types";
 import type { SidebarActiveKey } from "@/components/WorkspaceSidebar";
 
 export const DEFAULT_QUERY: ReportQueryState = {

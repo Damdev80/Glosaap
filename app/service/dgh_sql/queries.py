@@ -9,6 +9,8 @@ from .expressions import (
     _SQL_ENTIDAD_FULL_JOINS,
     _SQL_ENTIDAD_NOMBRE_EXPR,
     _SQL_ENTIDAD_TRAIL_JOINS,
+    _SQL_ES_DEVOLUCION,
+    _SQL_ES_GLOSA,
     _SQL_IUM_EXPR,
     _SQL_MOTIVO_CODE_EXPR,
     _SQL_NIT_EXPR,
@@ -70,6 +72,7 @@ class _QueryBuilders:
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
             "  AND con.CCOTIPCON IN (0, 1)\n"
+            f"  AND {_SQL_ES_GLOSA}\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -107,6 +110,7 @@ class _QueryBuilders:
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
             "  AND con.CCOTIPCON IN (0, 1)\n"
+            f"  AND {_SQL_ES_GLOSA}\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -142,6 +146,7 @@ class _QueryBuilders:
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
             "  AND con.CCOTIPCON IN (0, 1)\n"
+            f"  AND {_SQL_ES_GLOSA}\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -174,6 +179,7 @@ class _QueryBuilders:
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
             "  AND con.CCOTIPCON IN (0, 1)\n"
+            f"  AND {_SQL_ES_GLOSA}\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -205,6 +211,7 @@ class _QueryBuilders:
             "WHERE doc.CDTIPDOC = 1\n"
             "  AND rec.CROESTADO = 1\n"
             "  AND con.CCOTIPCON IN (0, 1)\n"
+            f"  AND {_SQL_ES_GLOSA}\n"
             "  AND rec.CROFECOBJ >= ?\n"
             "  AND rec.CROFECOBJ < ?\n"
             f"{entidad_where}"
@@ -272,7 +279,7 @@ def _build_pendientes_sql(ent_clause: str) -> str:
                 rec.CROFECOBJ            AS FechaGlosa,
                 {_SQL_NIT_EXPR}          AS NitEntidad,
                 {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
-                CASE WHEN MAX(CASE WHEN con.CCOTIPCON = 1 OR rec.CROESTCXC = 0 THEN 1 ELSE 0 END) = 1
+                CASE WHEN MAX(CASE WHEN {_SQL_ES_DEVOLUCION} THEN 1 ELSE 0 END) = 1
                      THEN 'Devolucion' ELSE 'Glosa' END AS TipoObjecion,
                 CASE rec.CROESTCXC
                     WHEN 0 THEN 'Factura Devuelta'
@@ -421,11 +428,13 @@ def _build_recaudo_entidad_sql(ent_clause: str) -> str:
                 SUM(ISNULL(cuo.Abonos, 0))             AS AbonosTotales,
                 SUM(ISNULL(recp.RecaudoPeriodo, 0))    AS RecaudoCajaPeriodo,
                 SUM(ISNULL(tra.TrasladosCert, 0) + ISNULL(cuo.Traslados, 0)) AS TrasladosPagos,
-                SUM(ISNULL(cuo.NotasCredito, 0))       AS NotasCredito
+                SUM(ISNULL(cuo.NotasCredito, 0))       AS NotasCredito,
+                SUM(ISNULL(obj.ValorDevuelto, 0))      AS ValorDevuelto
             FROM (
                 SELECT
                     rec.CRNCXC,
-                    SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorGlosado
+                    SUM(CASE WHEN {_SQL_ES_GLOSA} THEN det.CROVALOBJ ELSE 0 END) AS ValorGlosado,
+                    SUM(CASE WHEN {_SQL_ES_DEVOLUCION} THEN det.CROVALOBJ ELSE 0 END) AS ValorDevuelto
                 FROM CRNRECOBJC rec WITH (NOLOCK)
                 INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
                 INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
@@ -549,6 +558,7 @@ def _build_reincidencia_sql(ent_clause: str) -> str:
             WHERE rec.CROESTADO = 1
               AND rec.CROFECOBJ >= ?
               AND rec.CROFECOBJ < ?
+              AND {_SQL_ES_GLOSA}
               {ent_clause}
             GROUP BY
                 COALESCE(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C'),
@@ -589,7 +599,7 @@ def _build_devoluciones_sql(ent_clause: str) -> str:
             WHERE doc.CDTIPDOC = 1
               AND rec.CROESTADO = 1
               AND con.CCOTIPCON IN (0, 1)
-              AND (con.CCOTIPCON = 1 OR rec.CROESTCXC = 0)
+              AND {_SQL_ES_DEVOLUCION}
               AND rec.CROFECOBJ >= ?
               AND rec.CROFECOBJ < ?
               {ent_clause}

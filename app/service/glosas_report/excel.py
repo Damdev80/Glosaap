@@ -68,7 +68,10 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
     # Bloque KPI
     ws_res["A6"] = "INDICADORES PRINCIPALES DEL PERIODO"
     ws_res["A6"].font = section_font
-    kpi_headers = ["Cantidad Total de Glosas", "Facturas Unicas", "Valor Total Facturado", "Valor Total Glosado", "% Glosado", "Promedio por Glosa"]
+    kpi_headers = [
+        "Cantidad de glosas", "Facturas con glosa", "Valor facturado", "Glosas",
+        "% Glosado", "Promedio por glosa", "Devoluciones", "Total objetado",
+    ]
     kpi_values = [
         report.total_glosas,
         report.total_facturas,
@@ -76,6 +79,8 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
         report.valor_total_glosado,
         report.porcentaje_glosado / 100.0,
         report.promedio_por_glosa,
+        report.valor_devoluciones,
+        report.valor_total_objetado,
     ]
     for c_idx, (h, val) in enumerate(zip(kpi_headers, kpi_values, strict=True), start=1):
         c_h = ws_res.cell(7, c_idx, h)
@@ -88,7 +93,7 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
         c_v.font = bold_font
         c_v.alignment = Alignment(horizontal="center")
         c_v.border = border
-        if c_idx in (3, 4, 6):
+        if c_idx in (3, 4, 6, 7, 8):
             c_v.number_format = "$#,##0"
         elif c_idx == 5:
             c_v.number_format = "0.0%"
@@ -195,7 +200,7 @@ def export_to_excel(report: ExternalGlosasReportData, target_path: str) -> str:
                 c.alignment = Alignment(horizontal="center")
         row_cursor += 1
 
-    res_widths = [18, 34, 12, 18, 18, 20, 20, 16]
+    res_widths = [22, 34, 20, 20, 18, 22, 20, 22]
     for c_idx, w in enumerate(res_widths, start=1):
         ws_res.column_dimensions[get_column_letter(c_idx)].width = w
 

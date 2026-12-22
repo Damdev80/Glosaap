@@ -534,6 +534,7 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
 
             tot_fac = sum(x["valor_facturado"] for x in por_entidad)
             tot_glos = sum(x["valor_glosado"] for x in por_entidad)
+            tot_dev = sum(x["valor_devuelto"] for x in por_entidad)
             tot_saldo = sum(x["saldo_actual"] for x in por_entidad)
             tot_abono = sum(x["abonos_totales"] for x in por_entidad)
             tot_caja = sum(x["recaudo_caja_periodo"] for x in por_entidad)
@@ -554,6 +555,7 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
                         "total_facturas": sum(x["facturas"] for x in por_entidad),
                         "valor_facturado": tot_fac,
                         "valor_glosado": tot_glos,
+                        "valor_devuelto": tot_dev,
                         "saldo_actual": tot_saldo,
                         "abonos_totales": tot_abono,
                         "recaudo_caja_periodo": tot_caja,

@@ -62,44 +62,41 @@ export function EntityDropdown({
 
   return (
     <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((p) => !p)}
-        aria-expanded={open}
-        title={selected ? `${selected.entidad} (NIT ${selected.nit || "S/N"})` : "Todas las EPS"}
-        className={`focus-ring-clinical inline-flex h-8 max-w-[230px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+      <div
+        className={`inline-flex h-8 max-w-[230px] items-center rounded-lg border text-xs font-medium transition-colors ${
           isFiltered
             ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]"
             : "border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
         }`}
       >
-        <Building2 className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
-        <span className="truncate">
-          {selected ? selected.entidad : `Todas las EPS (${entidades.length})`}
-        </span>
-        {isFiltered ? (
-          <span
-            role="button"
-            tabIndex={0}
-            aria-label="Quitar filtro de entidad"
-            onClick={(e) => {
-              e.stopPropagation();
-              onChange("TODAS");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.stopPropagation();
-                onChange("TODAS");
-              }
-            }}
-            className="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-          >
-            <X className="h-3 w-3" />
+        <button
+          type="button"
+          onClick={() => setOpen((p) => !p)}
+          aria-expanded={open}
+          title={selected ? `${selected.entidad} (NIT ${selected.nit || "S/N"})` : "Todas las EPS"}
+          className={`focus-ring-clinical inline-flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2.5 ${
+            isFiltered ? "pr-1.5" : "pr-2.5"
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          <span className="truncate">
+            {selected ? selected.entidad : `Todas las EPS (${entidades.length})`}
           </span>
-        ) : (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+          {!isFiltered && (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
+          )}
+        </button>
+        {isFiltered && (
+          <button
+            type="button"
+            aria-label="Quitar filtro de entidad"
+            onClick={() => onChange("TODAS")}
+            className="focus-ring-clinical mr-2.5 shrink-0 rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
         )}
-      </button>
+      </div>
 
       {open && (
         <div

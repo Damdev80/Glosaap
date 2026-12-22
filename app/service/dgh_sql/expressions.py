@@ -154,6 +154,11 @@ _SQL_MOTIVO_CODE_EXPR = (
     "    END"
 )
 
+# Un estado CXC nulo no indica devolución. COALESCE permite negar la misma
+# condición en los desgloses sin perder esas glosas por la lógica ternaria de SQL.
+_SQL_ES_DEVOLUCION = "(con.CCOTIPCON = 1 OR COALESCE(rec.CROESTCXC, -1) = 0)"
+_SQL_ES_GLOSA = f"NOT {_SQL_ES_DEVOLUCION}"
+
 DGH_GLOSAS_BASE_SQL = f"""
 SELECT
     doc.CDCONSEC            AS NumeroGlosaInterno,
@@ -182,7 +187,7 @@ SELECT
     cc.CCCODIGO             AS CodigoCentroCosto,
     cc.CCNOMBRE             AS NombreCentroCosto,
     'CONFIRMADA'            AS EstadoGlosa,
-    CASE WHEN con.CCOTIPCON = 1 OR rec.CROESTCXC = 0 THEN 'Devolucion' ELSE 'Glosa' END AS TipoObjecion,
+    CASE WHEN {_SQL_ES_DEVOLUCION} THEN 'Devolucion' ELSE 'Glosa' END AS TipoObjecion,
     CASE rec.CROESTCXC
         WHEN 0 THEN 'Factura Devuelta'
         WHEN 1 THEN 'Glosa Inicial'

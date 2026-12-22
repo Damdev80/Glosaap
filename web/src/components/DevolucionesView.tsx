@@ -1,56 +1,100 @@
 "use client";
 
+import { StateMessage } from "@/components/ui/StateMessage";
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
 import React, { useMemo, useState } from "react";
 import {
-  AlertTriangle,
   Building2,
   Clock,
   FileWarning,
-  RefreshCw,
   RotateCcw,
   Search,
 } from "lucide-react";
-import type { DevolucionesResponse } from "@/lib/types";
+import type { DevolucionMotivoItem, DevolucionEntidadItem, DevolucionDetalleItem, DevolucionesResponse } from "@/lib/types";
 import { formatCop, formatCopCompact, formatInt } from "@/lib/format";
 import { DataBarCell } from "@/components/ui/DataBarCell";
+import { SemaforoBadge } from "@/components/ui/SemaforoBadge";
+
+const motivosColumns: TableColumn<DevolucionMotivoItem>[] = [
+  { label: "Código", value: r => r.codigo_concepto },
+  { label: "Descripción", value: r => r.nombre_concepto },
+  { label: "Cant.", value: r => r.cantidad, right: true },
+  { label: "Devuelto", value: r => r.valor_devuelto, right: true },
+  { label: "Participación", value: r => r.participacion_pct },
+];
+
+const entidadesColumns: TableColumn<DevolucionEntidadItem>[] = [
+  { label: "Entidad EPS", value: r => r.entidad_eps, search: r => `${r.entidad_eps} ${r.nit_entidad}` },
+  { label: "Fact.", value: r => r.facturas, right: true },
+  { label: "Devuelto", value: r => r.valor_devuelto, right: true },
+  { label: "Participación", value: r => r.participacion_pct },
+];
+
+const detalleColumns: TableColumn<DevolucionDetalleItem>[] = [
+  { label: "Recepción", value: r => r.id_glosa },
+  { label: "Factura", value: r => r.numero_factura },
+  { label: "Fecha dev.", value: r => r.fecha_glosa },
+  { label: "Término 15d", value: r => r.dias_habiles_restantes, search: r => `${r.semaforo_termino ?? ""} ${r.dias_habiles_restantes ?? ""}` },
+  { label: "Entidad EPS", value: r => r.entidad_eps, search: r => `${r.entidad_eps} ${r.nit_entidad}` },
+  { label: "Causal", value: r => r.codigo_glosa, search: r => `${r.codigo_glosa} ${r.concepto_glosa}` },
+  { label: "Facturado", value: r => r.valor_facturado, right: true },
+  { label: "Devuelto", value: r => r.valor_devuelto, right: true },
+];
+
+const EMPTY_MOTIVOS: DevolucionMotivoItem[] = [];
+const EMPTY_ENTIDADES: DevolucionEntidadItem[] = [];
+const EMPTY_DETALLE: DevolucionDetalleItem[] = [];
 
 interface DevolucionesViewProps {
   data: DevolucionesResponse | null;
   loading: boolean;
   error: string | null;
+  sqlDown: boolean;
   onRetry: () => void;
+  onResetFilters?: () => void;
 }
-
-const SEMAFORO_BADGE: Record<string, { label: string; cls: string }> = {
-  VENCIDA: {
-    label: "Vencida",
-    cls: "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/50 dark:text-rose-300",
-  },
-  PROXIMA_A_VENCER: {
-    label: "Por vencer",
-    cls: "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300",
-  },
-  AL_DIA: {
-    label: "Al día",
-    cls: "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/50 dark:text-emerald-300",
-  },
-};
 
 export function DevolucionesView({
   data,
   loading,
   error,
+  sqlDown,
   onRetry,
+  onResetFilters,
 }: DevolucionesViewProps) {
   const [search, setSearch] = useState("");
   const [semaforoFilter, setSemaforoFilter] = useState("TODOS");
 
   const res = data?.resumen;
+  const porMotivo = data?.por_motivo ?? EMPTY_MOTIVOS;
+  const porEntidad = data?.por_entidad ?? EMPTY_ENTIDADES;
+  const detalleList = data?.detalle ?? EMPTY_DETALLE;
+
+  const motivoKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionMotivoItem, string>(
+        porMotivo.map((row, idx) => [row, String(idx)])
+      ),
+    [porMotivo]
+  );
+  const entidadKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionEntidadItem, string>(
+        porEntidad.map((row, idx) => [row, String(idx)])
+      ),
+    [porEntidad]
+  );
+  const detalleKeyByRow = useMemo(
+    () =>
+      new Map<DevolucionDetalleItem, string>(
+        detalleList.map((row, idx) => [row, String(idx)])
+      ),
+    [detalleList]
+  );
 
   const filteredDetalle = useMemo(() => {
-    const list = data?.detalle ?? [];
     const q = search.trim().toLowerCase();
-    return list.filter((item) => {
+    return detalleList.filter((item) => {
       if (semaforoFilter !== "TODOS" && item.semaforo_termino !== semaforoFilter) {
         return false;
       }
@@ -64,9 +108,15 @@ export function DevolucionesView({
         item.nit_entidad.toLowerCase().includes(q)
       );
     });
-  }, [data, search, semaforoFilter]);
+  }, [detalleList, search, semaforoFilter]);
 
-  if (loading && !data) {
+  const motivos = useTableRows(porMotivo, motivosColumns);
+
+  const entidades = useTableRows(porEntidad, entidadesColumns);
+
+  const detalle = useTableRows(filteredDetalle, detalleColumns);
+
+  if (loading || (!data && !error)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -82,24 +132,14 @@ export function DevolucionesView({
     );
   }
 
-  if (error) {
+  if (error || data?.connected === false) {
     return (
-      <div className="rounded-[11px] border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-200">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>Error consultando Devoluciones: {error}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 py-1.5 text-xs font-semibold hover:bg-rose-500/15"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Reintentar
-          </button>
-        </div>
-      </div>
+      <StateMessage
+        variant="error"
+        sqlDown={sqlDown || (!error && data?.connected === false)}
+        message={error || data?.error || "No se pudo completar la consulta."}
+        onRetry={onRetry}
+      />
     );
   }
 
@@ -206,54 +246,37 @@ export function DevolucionesView({
           <div className="border-b border-[var(--border-default)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
             Por Causal de Devolución
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[11px] font-semibold text-[var(--text-muted)]">
-                <tr>
-                  <th className="px-3 py-2">Código</th>
-                  <th className="px-3 py-2">Descripción</th>
-                  <th className="px-3 py-2 text-right">Cant.</th>
-                  <th className="px-3 py-2 text-right">Devuelto</th>
-                  <th className="px-3 py-2">Participación</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(data?.por_motivo ?? []).length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-[var(--text-muted)]">
-                      Sin devoluciones en el periodo.
-                    </td>
-                  </tr>
-                ) : (
-                  data?.por_motivo.map((m) => (
-                    <tr key={m.codigo_concepto} className="hover:bg-[var(--bg-surface-1)]/60">
-                      <td className="px-3 py-2 font-mono font-semibold text-[#D97706]">
-                        {m.codigo_concepto}
-                      </td>
-                      <td
-                        title={m.nombre_concepto}
-                        className="max-w-[220px] truncate px-3 py-2 text-[var(--text-secondary)]"
-                      >
-                        {m.nombre_concepto}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">
-                        {formatInt(m.cantidad)}
-                      </td>
-                      <td
-                        title={formatCop(m.valor_devuelto)}
-                        className="px-3 py-2 text-right font-mono font-semibold tabular-nums"
-                      >
-                        {formatCopCompact(m.valor_devuelto)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <DataBarCell percentage={m.participacion_pct} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label="Devoluciones por causal"
+            table={motivos}
+            onResetFilters={onResetFilters}
+          >
+            {(m) => (
+              <tr key={motivoKeyByRow.get(m) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
+                <td className="px-3 py-2 font-mono font-semibold text-[#D97706]">
+                  {m.codigo_concepto}
+                </td>
+                <td
+                  title={m.nombre_concepto}
+                  className="max-w-[220px] truncate px-3 py-2 text-[var(--text-secondary)]"
+                >
+                  {m.nombre_concepto}
+                </td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                  {formatInt(m.cantidad)}
+                </td>
+                <td
+                  title={formatCop(m.valor_devuelto)}
+                  className="px-3 py-2 text-right font-mono font-semibold tabular-nums"
+                >
+                  {formatCopCompact(m.valor_devuelto)}
+                </td>
+                <td className="px-3 py-2">
+                  <DataBarCell percentage={m.participacion_pct} />
+                </td>
+              </tr>
+            )}
+          </DataTable>
         </div>
 
         <div
@@ -263,50 +286,34 @@ export function DevolucionesView({
           <div className="border-b border-[var(--border-default)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)]">
             Por Entidad / EPS
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[11px] font-semibold text-[var(--text-muted)]">
-                <tr>
-                  <th className="px-3 py-2">Entidad EPS</th>
-                  <th className="px-3 py-2 text-right">Fact.</th>
-                  <th className="px-3 py-2 text-right">Devuelto</th>
-                  <th className="px-3 py-2">Participación</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(data?.por_entidad ?? []).length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-[var(--text-muted)]">
-                      Sin entidades con devolución en el periodo.
-                    </td>
-                  </tr>
-                ) : (
-                  data?.por_entidad.map((e, idx) => (
-                    <tr key={`${e.nit_entidad}-${idx}`} className="hover:bg-[var(--bg-surface-1)]/60">
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-[var(--text-primary)]">{e.entidad_eps}</div>
-                        <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                          NIT {e.nit_entidad || "S/N"}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">
-                        {formatInt(e.facturas)}
-                      </td>
-                      <td
-                        title={formatCop(e.valor_devuelto)}
-                        className="px-3 py-2 text-right font-mono font-semibold tabular-nums"
-                      >
-                        {formatCopCompact(e.valor_devuelto)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <DataBarCell percentage={e.participacion_pct} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label="Devoluciones por entidad"
+            table={entidades}
+            onResetFilters={onResetFilters}
+          >
+            {(e) => (
+              <tr key={entidadKeyByRow.get(e) ?? ""} className="hover:bg-[var(--bg-surface-1)]/60">
+                <td className="px-3 py-2">
+                  <div className="font-medium text-[var(--text-primary)]">{e.entidad_eps}</div>
+                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                    NIT {e.nit_entidad || "S/N"}
+                  </div>
+                </td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
+                  {formatInt(e.facturas)}
+                </td>
+                <td
+                  title={formatCop(e.valor_devuelto)}
+                  className="px-3 py-2 text-right font-mono font-semibold tabular-nums"
+                >
+                  {formatCopCompact(e.valor_devuelto)}
+                </td>
+                <td className="px-3 py-2">
+                  <DataBarCell percentage={e.participacion_pct} />
+                </td>
+              </tr>
+            )}
+          </DataTable>
         </div>
       </div>
 
@@ -326,6 +333,7 @@ export function DevolucionesView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label="Buscar factura, causal o EPS"
                 placeholder="Buscar factura, causal o EPS..."
                 className="focus-ring-clinical h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-1)] pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-surface-elevated)]"
               />
@@ -345,96 +353,75 @@ export function DevolucionesView({
           </div>
 
           <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-            {formatInt(filteredDetalle.length)} devoluciones
+            {formatInt(detalle.rows.length)} devoluciones
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface-1)] text-[11px] font-semibold text-[var(--text-muted)]">
-              <tr>
-                <th className="px-3 py-2.5">Recepción</th>
-                <th className="px-3 py-2.5">Factura</th>
-                <th className="px-3 py-2.5">Fecha Dev.</th>
-                <th className="px-3 py-2.5">Término 15d</th>
-                <th className="px-3 py-2.5">Entidad EPS</th>
-                <th className="px-3 py-2.5">Causal</th>
-                <th className="px-3 py-2.5 text-right">Facturado</th>
-                <th className="px-3 py-2.5 text-right">Devuelto</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filteredDetalle.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-[var(--text-muted)]">
-                    No hay devoluciones que coincidan con el filtro.
-                  </td>
-                </tr>
-              ) : (
-                filteredDetalle.map((item, idx) => {
-                  const badge =
-                    SEMAFORO_BADGE[item.semaforo_termino || "AL_DIA"] ||
-                    SEMAFORO_BADGE.AL_DIA;
-                  return (
-                    <tr
-                      key={`${item.id_glosa}-${item.numero_factura}-${idx}`}
-                      className="h-[44px] border-l-[3px] border-l-[#D97706] hover:bg-[var(--bg-surface-1)]/60"
-                    >
-                      <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
-                        {item.id_glosa}
-                      </td>
-                      <td className="px-3 py-2 font-mono font-semibold text-[var(--accent-primary)]">
-                        {item.numero_factura}
-                      </td>
-                      <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
-                        {item.fecha_glosa}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span
-                          title={`Vence: ${item.fecha_vencimiento || "-"}`}
-                          className={`inline-flex items-center rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}
-                        >
-                          {badge.label} ({item.dias_habiles_restantes ?? 0}d)
-                        </span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-[var(--text-primary)]">
-                          {item.entidad_eps}
-                        </div>
-                        <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                          NIT {item.nit_entidad || "S/N"}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className="mr-1.5 rounded bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300">
-                          {item.codigo_glosa}
-                        </span>
-                        <span
-                          title={item.concepto_glosa}
-                          className="inline-block max-w-[260px] truncate align-middle text-[var(--text-secondary)]"
-                        >
-                          {item.concepto_glosa}
-                        </span>
-                      </td>
-                      <td
-                        title={formatCop(item.valor_facturado)}
-                        className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]"
-                      >
-                        {formatCopCompact(item.valor_facturado)}
-                      </td>
-                      <td
-                        title={formatCop(item.valor_devuelto)}
-                        className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
-                      >
-                        {formatCopCompact(item.valor_devuelto)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label="Facturas devueltas"
+          table={detalle}
+          onClearTableFilters={
+            search.trim() || semaforoFilter !== "TODOS"
+              ? () => { setSearch(""); setSemaforoFilter("TODOS"); }
+              : undefined
+          }
+          onResetFilters={onResetFilters}
+        >
+          {(item) => (
+            <tr
+              key={detalleKeyByRow.get(item) ?? ""}
+              className="h-[44px] border-l-[3px] border-l-[#D97706] hover:bg-[var(--bg-surface-1)]/60"
+            >
+              <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
+                {item.id_glosa}
+              </td>
+              <td className="px-3 py-2 font-mono font-semibold text-[var(--accent-primary)]">
+                {item.numero_factura}
+              </td>
+              <td className="px-3 py-2 font-mono tabular-nums text-[var(--text-secondary)]">
+                {item.fecha_glosa}
+              </td>
+              <td className="px-3 py-2">
+                <SemaforoBadge
+                  value={item.semaforo_termino}
+                  dias={item.dias_habiles_restantes ?? 0}
+                  title={`Vence: ${item.fecha_vencimiento || "-"}`}
+                />
+              </td>
+              <td className="px-3 py-2">
+                <div className="font-medium text-[var(--text-primary)]">
+                  {item.entidad_eps}
+                </div>
+                <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                  NIT {item.nit_entidad || "S/N"}
+                </div>
+              </td>
+              <td className="px-3 py-2">
+                <span className="mr-1.5 rounded bg-[#FFFBEB] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#D97706] dark:bg-amber-950/50 dark:text-amber-300">
+                  {item.codigo_glosa}
+                </span>
+                <span
+                  title={item.concepto_glosa}
+                  className="inline-block max-w-[260px] truncate align-middle text-[var(--text-secondary)]"
+                >
+                  {item.concepto_glosa}
+                </span>
+              </td>
+              <td
+                title={formatCop(item.valor_facturado)}
+                className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-secondary)]"
+              >
+                {formatCopCompact(item.valor_facturado)}
+              </td>
+              <td
+                title={formatCop(item.valor_devuelto)}
+                className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+              >
+                {formatCopCompact(item.valor_devuelto)}
+              </td>
+            </tr>
+          )}
+        </DataTable>
       </section>
     </div>
   );

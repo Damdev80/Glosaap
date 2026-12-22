@@ -1,12 +1,25 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import { DataTable, type TableColumn, useTableRows } from "@/components/ui/DataTable";
+import type { EmptyActions } from "./shared";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, X } from "lucide-react";
-import type { RegistroGlosa } from "@/lib/types";
+import type { LocalTableFilters, RegistroGlosa } from "@/lib/types";
 import { formatCop, formatInt, formatShortDate } from "@/lib/format";
-import type { LocalTableFilters } from "@/components/ReportTablesPanel";
 import { SeverityChip } from "@/components/ui/SeverityChip";
+import { SemaforoBadge } from "@/components/ui/SemaforoBadge";
+
+const columns: TableColumn<RegistroGlosa>[] = [
+  { label: "N.º glosa / Ref.", value: r => r.id_glosa, search: r => `${r.id_glosa} ${r.referencia_glosa_eps}` },
+  { label: "Factura", value: r => r.numero_factura },
+  { label: "Entidad / NIT", value: r => r.entidad_eps, search: r => `${r.entidad_eps} ${r.nit_entidad}` },
+  { label: "Servicio / Cód.", value: r => r.servicio_glosado, search: r => `${r.servicio_glosado} ${r.codigo_servicio} ${r.codigo_cum} ${r.codigo_ium}` },
+  { label: "Centro de costo", value: r => r.centro_costo },
+  { label: "Estado / Término", value: r => r.dias_habiles_restantes, search: r => `${r.tipo_objecion ?? r.estado_glosa} ${r.semaforo_termino ?? ""}` },
+  { label: "F. glosa", value: r => r.fecha_glosa },
+  { label: "Valor glosado", value: r => r.valor_glosado, right: true },
+];
 
 const MOTIVO_LABELS: Record<string, string> = {
   AU: "Autorizaciones",
@@ -35,6 +48,16 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [detalleSemaforo, setDetalleSemaforo] = useState("TODOS");
   const [detalleCentro, setDetalleCentro] = useState("TODOS");
@@ -64,7 +87,7 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     }
   }, [detalleMotivo, detalleMotivoOptions]);
 
-  const detalleFiltered = useMemo(() => {
+  const baseRows = useMemo(() => {
     return items.filter((r) => {
       if (detalleSemaforo !== "TODOS" && (r.semaforo_termino || "AL_DIA") !== detalleSemaforo) {
         return false;
@@ -82,10 +105,13 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     });
   }, [items, detalleSemaforo, detalleCentro, detalleMotivo, detalleTipoServ]);
 
+  const table = useTableRows(baseRows, columns);
+  const detalleFiltered = table.rows;
+  const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
+
   const selectedRecords = useMemo(() => {
-    const keySet = new Set(selectedKeys);
-    return detalleFiltered.filter((rec) => keySet.has(keyByRow.get(rec) ?? ""));
-  }, [detalleFiltered, selectedKeys, keyByRow]);
+    return detalleFiltered.filter((rec) => selectedSet.has(keyByRow.get(rec) ?? ""));
+  }, [detalleFiltered, selectedSet, keyByRow]);
 
   // Selection never outlives the data / filters it was made on
   useEffect(() => {
@@ -96,6 +122,7 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     detalleCentro,
     detalleMotivo,
     detalleTipoServ,
+    table.filtered,
     filters.search,
     filters.estado,
     filters.tipo_servicio,
@@ -113,7 +140,7 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
   const allVisibleSelected =
     detalleFiltered.length > 0 &&
-    detalleFiltered.every((rec) => selectedKeys.includes(rowKey(rec)));
+    selectedRecords.length === detalleFiltered.length;
 
   const toggleAllVisible = () => {
     if (allVisibleSelected) {
@@ -137,7 +164,13 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
     try {
       await navigator.clipboard.writeText(facturas.join(", "));
       setCopiedNotice(true);
-      setTimeout(() => setCopiedNotice(false), 1800);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedNotice(false);
+      }, 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -145,7 +178,8 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
   return {
     items,
-    selectedKeys,
+    table,
+    selectedSet,
     setSelectedKeys,
     copiedNotice,
     detalleSemaforo,
@@ -171,14 +205,15 @@ export function useDetalleState(items: RegistroGlosa[], filters: LocalTableFilte
 
 export type DetalleState = ReturnType<typeof useDetalleState>;
 
-interface DetalleProps {
+interface DetalleProps extends EmptyActions {
   state: DetalleState;
 }
 
-export function DetalleTable({ state }: DetalleProps) {
+export function DetalleTable({ state, onClearTableFilters, onResetFilters }: DetalleProps) {
   const {
     items,
-    selectedKeys,
+    table,
+    selectedSet,
     detalleSemaforo,
     setDetalleSemaforo,
     detalleCentro,
@@ -191,10 +226,27 @@ export function DetalleTable({ state }: DetalleProps) {
     detalleMotivoOptions,
     detalleFiltered,
     rowKey,
+    selectedRecords,
     allVisibleSelected,
     toggleAllVisible,
     toggleRow,
   } = state;
+  const hasLocalFilters = [detalleSemaforo, detalleCentro, detalleMotivo, detalleTipoServ]
+    .some(value => value !== "TODOS");
+  function clearLocalFilters() {
+    setDetalleSemaforo("TODOS");
+    setDetalleCentro("TODOS");
+    setDetalleMotivo("TODOS");
+    setDetalleTipoServ("TODOS");
+    table.clearFilters();
+  }
+  const clearTableFilters =
+    hasLocalFilters || onClearTableFilters
+      ? () => {
+          clearLocalFilters();
+          onClearTableFilters?.();
+        }
+      : undefined;
 
   return (
     <div>
@@ -256,19 +308,11 @@ export function DetalleTable({ state }: DetalleProps) {
             <option value="Servicio">Servicio</option>
           </select>
 
-          {(detalleSemaforo !== "TODOS" ||
-            detalleCentro !== "TODOS" ||
-            detalleMotivo !== "TODOS" ||
-            detalleTipoServ !== "TODOS") && (
+          {(hasLocalFilters || table.hasFilters) && (
             <button
               type="button"
-              onClick={() => {
-                setDetalleSemaforo("TODOS");
-                setDetalleCentro("TODOS");
-                setDetalleMotivo("TODOS");
-                setDetalleTipoServ("TODOS");
-              }}
-              className="h-7 rounded-lg px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+              onClick={clearLocalFilters}
+              className="focus-ring-clinical h-7 rounded-lg px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
             >
               Limpiar columnas
             </button>
@@ -276,175 +320,165 @@ export function DetalleTable({ state }: DetalleProps) {
         </div>
 
         <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-          {formatInt(detalleFiltered.length)} de {formatInt(items.length)} en página
+          {formatInt(detalleFiltered.length)} de {formatInt(items.length)} en página · Orden y filtros de esta página
         </span>
       </div>
 
-      <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 z-10 bg-[var(--bg-surface-1)] text-[11px] font-medium text-[var(--text-muted)]">
-          <tr className="border-b border-[var(--border-subtle)]">
-            <th className="w-10 px-3 py-2.5 text-center">
-              <button
-                type="button"
-                onClick={toggleAllVisible}
-                aria-label="Seleccionar todos"
-                className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
-                  allVisibleSelected
-                    ? "border-[#188DCC] bg-[#188DCC] text-white"
-                    : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
-                }`}
-              >
-                {allVisibleSelected && <Check className="h-3 w-3" />}
-              </button>
-            </th>
-            <th className="px-3.5 py-2.5">N. Glosa / Ref</th>
-            <th className="px-3.5 py-2.5">Factura</th>
-            <th className="px-3.5 py-2.5">Entidad / NIT</th>
-            <th className="px-3.5 py-2.5">Servicio / Cod</th>
-            <th className="px-3.5 py-2.5">Centro Costo</th>
-            <th className="px-3.5 py-2.5">Estado / Termino</th>
-            <th className="px-3.5 py-2.5">F. Glosa</th>
-            <th className="px-3.5 py-2.5 text-right">Valor Glosado</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[var(--border-subtle)]">
-          {detalleFiltered.length === 0 ? (
-            <tr>
-              <td colSpan={9} className="px-4 py-14 text-center text-[var(--text-muted)]">
-                No se encontraron registros con los filtros actuales.
-              </td>
-            </tr>
-          ) : (
-            detalleFiltered.map((rec) => {
-              const key = rowKey(rec);
-              const isSelected = selectedKeys.includes(key);
-              return (
-                <tr
-                  key={key}
-                  className={`transition-colors ${
+      <DataTable
+        label="Detalle de glosas de esta página"
+        table={table}
+        onClearTableFilters={clearTableFilters}
+        onResetFilters={onResetFilters}
+        leadingHeader={
+          <th className="w-10 px-3 py-2.5 text-center">
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={
+                allVisibleSelected
+                  ? true
+                  : selectedRecords.length > 0
+                  ? "mixed"
+                  : false
+              }
+              onClick={toggleAllVisible}
+              aria-label="Seleccionar todos"
+              className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
+                allVisibleSelected
+                  ? "border-[#188DCC] bg-[#188DCC] text-white"
+                  : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
+              }`}
+            >
+              {allVisibleSelected && <Check className="h-3 w-3" aria-hidden="true" />}
+            </button>
+          </th>
+        }
+      >
+        {(rec) => {
+          const key = rowKey(rec);
+          const isSelected = selectedSet.has(key);
+          return (
+            <tr
+              key={key}
+              className={`transition-colors ${
+                isSelected
+                  ? "bg-[var(--accent-soft)]/70"
+                  : "hover:bg-[var(--bg-surface-1)]/60"
+              }`}
+            >
+              <td className="px-3 py-2.5 text-center">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  onClick={() => toggleRow(key)}
+                  aria-label={`Seleccionar glosa ${rec.id_glosa}`}
+                  className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
                     isSelected
-                      ? "bg-[var(--accent-soft)]/70"
-                      : "hover:bg-[var(--bg-surface-1)]/60"
+                      ? "border-[#188DCC] bg-[#188DCC] text-white"
+                      : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
                   }`}
                 >
-                  <td className="px-3 py-2.5 text-center">
-                    <button
-                      type="button"
-                      onClick={() => toggleRow(key)}
-                      aria-label={`Seleccionar glosa ${rec.id_glosa}`}
-                      className={`focus-ring-clinical inline-flex h-4 w-4 items-center justify-center rounded border transition ${
-                        isSelected
-                          ? "border-[#188DCC] bg-[#188DCC] text-white"
-                          : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
-                      }`}
-                    >
-                      {isSelected && <Check className="h-3 w-3" />}
-                    </button>
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <span className="font-mono font-semibold text-[var(--text-primary)]">
-                      {rec.id_glosa || "-"}
-                    </span>
-                    {rec.referencia_glosa_eps && (
-                      <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {rec.referencia_glosa_eps}
-                      </p>
-                    )}
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <span className="font-mono font-semibold text-[#188DCC]">
-                      {rec.numero_factura || "-"}
-                    </span>
-                    <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                      {rec.dias_factura_glosa !== ""
-                        ? `${rec.dias_factura_glosa}d dif.`
-                        : "-"}
-                    </p>
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <p
-                      title={rec.entidad_eps}
-                      className="max-w-[180px] truncate font-medium text-[var(--text-primary)]"
-                    >
-                      {rec.entidad_eps}
-                    </p>
-                    <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                      {rec.nit_entidad || "S/N"} · {rec.codigo_glosa}
-                    </p>
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <SeverityChip
-                        variant="tipo"
-                        value={rec.tipo_servicio || "Servicio"}
-                      />
-                      <span
-                        title={rec.servicio_glosado || "-"}
-                        className="max-w-[200px] truncate font-medium text-[var(--text-secondary)]"
-                      >
-                        {rec.servicio_glosado || "-"}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                      Cod: {rec.codigo_servicio || "-"}
-                      {rec.tipo_servicio === "Medicamento" && rec.codigo_cum
-                        ? ` · CUM ${rec.codigo_cum}`
-                        : ""}
-                      {rec.tipo_servicio === "Medicamento" && rec.codigo_ium
-                        ? ` · IUM ${rec.codigo_ium}`
-                        : ""}
-                    </p>
-                  </td>
-                  <td className="px-3.5 py-2.5 text-[var(--text-secondary)]">
-                    <p title={rec.centro_costo || "-"} className="max-w-[140px] truncate">
-                      {rec.centro_costo || "-"}
-                    </p>
-                  </td>
-                  <td className="px-3.5 py-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <SeverityChip
-                        variant="estado"
-                        value={rec.tipo_objecion || rec.estado_glosa || "-"}
-                      />
-                      {rec.semaforo_termino && (
-                        <span
-                          title={
-                            rec.fecha_vencimiento
-                              ? `Vence: ${rec.fecha_vencimiento} (15 dias habiles)`
-                              : undefined
-                          }
-                          className={`inline-flex items-center rounded-[6px] px-2.5 py-0.5 text-[11px] font-semibold ${
-                            rec.semaforo_termino === "VENCIDA"
-                              ? "bg-[#FEE2E2]/80 text-[#DC2626] dark:bg-rose-950/60 dark:text-rose-300"
-                              : rec.semaforo_termino === "PROXIMA_A_VENCER"
-                              ? "bg-[#FEF3C7]/75 text-[#B45309] dark:bg-amber-950/60 dark:text-amber-300"
-                              : "bg-[#ECFDF5] text-[#15803D] dark:bg-emerald-950/60 dark:text-emerald-300"
-                          }`}
-                        >
-                          {rec.semaforo_termino === "VENCIDA"
-                            ? `Vencida (${Math.abs(rec.dias_habiles_restantes ?? 0)}d)`
-                            : rec.semaforo_termino === "PROXIMA_A_VENCER"
-                            ? `Por vencer (${rec.dias_habiles_restantes ?? 0}d)`
-                            : `Al dia (${rec.dias_habiles_restantes ?? 15}d)`}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="whitespace-nowrap px-3.5 py-2.5 font-mono tabular-nums text-[var(--text-muted)]">
-                    {formatShortDate(rec.fecha_glosa)}
-                  </td>
-                  <td
-                    title={formatCop(rec.valor_glosado)}
-                    className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+                  {isSelected && <Check className="h-3 w-3" aria-hidden="true" />}
+                </button>
+              </td>
+              <td className="px-3.5 py-2.5">
+                <span className="font-mono font-semibold text-[var(--text-primary)]">
+                  {rec.id_glosa || "-"}
+                </span>
+                {rec.referencia_glosa_eps && (
+                  <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {rec.referencia_glosa_eps}
+                  </p>
+                )}
+              </td>
+              <td className="px-3.5 py-2.5">
+                <span className="font-mono font-semibold text-[#188DCC]">
+                  {rec.numero_factura || "-"}
+                </span>
+                <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                  {rec.dias_factura_glosa !== ""
+                    ? `${rec.dias_factura_glosa}d dif.`
+                    : "-"}
+                </p>
+              </td>
+              <td className="px-3.5 py-2.5">
+                <p
+                  title={rec.entidad_eps}
+                  className="max-w-[180px] truncate font-medium text-[var(--text-primary)]"
+                >
+                  {rec.entidad_eps}
+                </p>
+                <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                  {rec.nit_entidad || "S/N"} · {rec.codigo_glosa}
+                </p>
+              </td>
+              <td className="px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5">
+                  <SeverityChip
+                    variant="tipo"
+                    value={rec.tipo_servicio || "Servicio"}
+                  />
+                  <span
+                    title={rec.servicio_glosado || "-"}
+                    className="max-w-[200px] truncate font-medium text-[var(--text-secondary)]"
                   >
-                    {formatCop(rec.valor_glosado)}
-                  </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
+                    {rec.servicio_glosado || "-"}
+                  </span>
+                </div>
+                <p className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  Cod: {rec.codigo_servicio || "-"}
+                  {rec.tipo_servicio === "Medicamento" && rec.codigo_cum
+                    ? ` · CUM ${rec.codigo_cum}`
+                    : ""}
+                  {rec.tipo_servicio === "Medicamento" && rec.codigo_ium
+                    ? ` · IUM ${rec.codigo_ium}`
+                    : ""}
+                </p>
+              </td>
+              <td className="px-3.5 py-2.5 text-[var(--text-secondary)]">
+                <p title={rec.centro_costo || "-"} className="max-w-[140px] truncate">
+                  {rec.centro_costo || "-"}
+                </p>
+              </td>
+              <td className="px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <SeverityChip
+                    variant="estado"
+                    value={rec.tipo_objecion || rec.estado_glosa || "-"}
+                  />
+                  {rec.semaforo_termino && (
+                    <SemaforoBadge
+                      value={rec.semaforo_termino}
+                      dias={
+                        rec.semaforo_termino === "VENCIDA"
+                          ? Math.abs(rec.dias_habiles_restantes ?? 0)
+                          : rec.semaforo_termino === "PROXIMA_A_VENCER"
+                          ? rec.dias_habiles_restantes ?? 0
+                          : rec.dias_habiles_restantes ?? 15
+                      }
+                      title={
+                        rec.fecha_vencimiento
+                          ? `Vence: ${rec.fecha_vencimiento} (15 dias habiles)`
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
+              </td>
+              <td className="whitespace-nowrap px-3.5 py-2.5 font-mono tabular-nums text-[var(--text-muted)]">
+                {formatShortDate(rec.fecha_glosa)}
+              </td>
+              <td
+                title={formatCop(rec.valor_glosado)}
+                className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[var(--text-primary)]"
+              >
+                {formatCop(rec.valor_glosado)}
+              </td>
+            </tr>
+          );
+        }}
+      </DataTable>
     </div>
   );
 }

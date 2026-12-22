@@ -175,7 +175,8 @@ def test_health_endpoint_does_not_leak_secrets():
 
 def test_report_endpoint_returns_req3_breakdowns_filters_and_pagination():
     client = _build_test_client()
-    resp = client.get("/api/v1/glosas/report", params={"periodicity": "TRIMESTRAL", "page": 1, "page_size": 50})
+    params = {"periodicity": "PERSONALIZADO", "fecha_desde": "2026-10-01", "fecha_hasta": "2026-11-30"}
+    resp = client.get("/api/v1/glosas/report", params={**params, "page": 1, "page_size": 50})
     assert resp.status_code == 200
     data = resp.json()
 
@@ -207,7 +208,7 @@ def test_report_endpoint_returns_req3_breakdowns_filters_and_pagination():
     # Filtro por tipo_servicio=Medicamento
     filtered = client.get(
         "/api/v1/glosas/report",
-        params={"periodicity": "TRIMESTRAL", "tipo_servicio": "Medicamento"},
+        params={**params, "tipo_servicio": "Medicamento"},
     )
     assert filtered.status_code == 200
     f_data = filtered.json()
@@ -335,7 +336,7 @@ def test_fase1_colombian_business_days_and_causal_category():
     assert v_vencida["dias_habiles_restantes"] < 0
 
 
-def test_fase1_report_enriches_devoluciones_and_semaforo():
+def test_report_excludes_devoluciones_from_detail_filters_and_semaforo():
     records = _sample_records()
     records.append(
         {
@@ -385,28 +386,32 @@ def test_fase1_report_enriches_devoluciones_and_semaforo():
     )
     client = TestClient(app)
 
-    resp = client.get("/api/v1/glosas/report", params={"periodicity": "TRIMESTRAL"})
+    params = {"fecha_desde": "2026-10-01", "fecha_hasta": "2026-11-30"}
+    resp = client.get("/api/v1/glosas/report", params=params)
     assert resp.status_code == 200
     data = resp.json()
 
     assert data["kpis"]["cantidad_devoluciones"] == 1
     assert data["kpis"]["valor_devoluciones"] == 900000.0
     assert data["kpis"]["cantidad_glosas_netas"] == 2
-    assert "Devolucion" in data["available_filters"]["tipos_objecion"]
+    assert data["available_filters"]["tipos_objecion"] == ["Glosa"]
     assert "VENCIDA" in data["available_filters"]["semaforos_termino"]
+    assert data["registros_page"]["total_records"] == 2
+    assert data["kpis"]["valor_total_objetado"] == 1320000
+    assert data["kpis"]["valor_total_facturado"] == 1300000
+    assert data["kpis"]["valor_en_riesgo_vencimiento"] <= 420000
+    assert all(item["tipo_objecion"] == "Glosa" for item in data["registros_page"]["items"])
 
     # Filtrar solo Devolucion
     dev_resp = client.get(
         "/api/v1/glosas/report",
-        params={"periodicity": "TRIMESTRAL", "tipo_objecion": "Devolucion"},
+        params={**params, "tipo_objecion": "Devolucion"},
     )
     assert dev_resp.status_code == 200
     dev_data = dev_resp.json()
-    assert dev_data["registros_page"]["total_filtered"] == 1
-    item = dev_data["registros_page"]["items"][0]
-    assert item["tipo_objecion"] == "Devolucion"
-    assert item["categoria_causal"] == "Administrativa"
-    assert item["semaforo_termino"] == "VENCIDA"
+    assert dev_data["registros_page"]["total_filtered"] == 0
+    assert dev_data["registros_page"]["items"] == []
+    assert dev_data["kpis"] == data["kpis"]
 
 
 def test_fase2_inventario_gestion_endpoint(tmp_path):
@@ -862,10 +867,10 @@ def test_invalid_page_does_not_query_sql():
     service.fetch_report.assert_not_called()
 
 
-def test_sql_motivo_de_overrides_legacy_numeric_code_and_center_codes_are_distinct():
+def test_sql_motivo_overrides_legacy_numeric_code_and_center_codes_are_distinct():
     records = [
-        {**_sample_records()[0], "codigo_glosa": "101", "MotivoGeneralCodigo": "DE",
-         "TipoObjecion": "Devolucion"},
+        {**_sample_records()[0], "codigo_glosa": "101", "MotivoGeneralCodigo": "TA",
+         "TipoObjecion": "Glosa"},
         {**_sample_records()[1], "centro_costo": "URGENCIAS"},
     ]
     service = ExternalGlosasReportService()
@@ -878,9 +883,27 @@ def test_sql_motivo_de_overrides_legacy_numeric_code_and_center_codes_are_distin
         ]},
     )
     client = TestClient(create_app(report_service=Mock(fetch_report=Mock(return_value=report))))
-    data = client.get("/api/v1/glosas/report", params={"motivo_general": "DE"}).json()
+    data = client.get("/api/v1/glosas/report", params={"motivo_general": "TA"}).json()
     assert data["registros_page"]["total_filtered"] == 1
     assert data["registros_page"]["items"][0]["codigo_glosa"] == "101"
     centers = {row["codigo_centro_costo"]: row for row in data["resumen_por_centro_costo"]}
     assert centers["CC01"]["top_facturas"] == [{"numero_factura": "FAC-5001", "valor": 120000.0}]
     assert centers["CC02"]["serie_mensual"] == [{"mes": "2026-11", "valor": 300000.0}]
+
+
+def test_monthly_differences_fill_gaps_and_tolerate_bad_cut():
+    from datetime import date
+
+    from app.api.web_reports_api import _build_monthly_differences, _parse_iso_date
+
+    regs = [
+        {"fecha_glosa": "2026-01-10", "valor_glosado": 100.0, "numero_factura": "F1"},
+        {"fecha_glosa": "2026-03-05", "valor_glosado": 50.0, "numero_factura": "F2"},
+    ]
+    rows, _ = _build_monthly_differences(regs, date(2026, 1, 1), date(2026, 3, 31))
+    assert [r["mes"] for r in rows] == ["2026-01", "2026-02", "2026-03"]
+    assert rows[1]["total_valor_glosado"] == 0
+    assert _parse_iso_date("21/12/2026") is None
+    rows_bad, _ = _build_monthly_differences(regs, None, None)
+    assert [r["mes"] for r in rows_bad] == ["2026-01", "2026-02", "2026-03"]
+    assert _build_monthly_differences([], None, None)[0] == []
