@@ -6,6 +6,30 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.0] - 2026-12-22
+
+### ✨ Nuevas Características
+- **Informe de glosas sin devoluciones**: las tablas (servicios, centros de costo, motivos, conceptos, facturadores, detalle, diferencias mensuales) muestran solo glosas; las devoluciones (`CCOTIPCON = 1` o `CROESTCXC = 0`, las filas "SIN SERVICIO ASOCIADO") quedan en su vista propia.
+- **KPIs separados**: `Total objetado` = glosas + devoluciones, `Glosas` y `Devoluciones` por separado, en el portal, Excel y PDF. `valor_total_glosado` ahora es solo glosas y hay una clave nueva, `valor_total_objetado`.
+- **Recaudo y reincidencia**: separan el glosado de lo devuelto (`valor_devuelto`); la reincidencia ya no cuenta devoluciones.
+- **Caché de la API web**: TTL configurable (`GLOSA_WEB_CACHE_TTL`, 300 s por defecto), `refresh=1` y cabecera `X-Cache`; los errores no se guardan.
+- **Portal web (UI/UX)**:
+  - Tablas grandes con cabecera y primera columna fijas, orden con `aria-sort` y virtualización a partir de 200 filas.
+  - Estados vacío y error iguales en todas las vistas, con "Reintentar" y "Quitar filtros".
+  - Mejoras de accesibilidad: etiquetas asociadas, `aria-*` y popovers que se cierran con clic fuera o con Escape.
+  - Fuentes IBM Plex locales: el build ya no necesita internet.
+
+### 🐛 Correcciones
+- **Totales**: poblaciones excluyentes de glosa y devolución, el mismo filtro de entidad en todos los informes y conciliaciones completas (sin `TOP 100`).
+- **Sin conexión a DGH**: el portal responde `503 SQL_UNAVAILABLE` en vez de mostrar datos de ejemplo (la vista previa solo existe con `GLOSA_ALLOW_PREVIEW=1`).
+- **Clasificación de devoluciones**: también reconoce tildes y mayúsculas y el motivo `DE`.
+- **Selector de EPS**: incluye las que solo tienen devoluciones.
+- **Diferencias mensuales**: los meses sin glosas aparecen en cero.
+- **Portal web**: peticiones cancelables, búsqueda con debounce que se cancela al limpiar filtros, claves de fila estables, el cambio de EPS conserva la sección y no aparece "Sin datos" mientras carga.
+
+### 🔧 Interno
+- `dgh_sql_provider` y `glosas_report_exporter` divididos en paquetes (se mantienen los módulos de compatibilidad); `page.tsx` dividido en hooks y pestañas; eliminado el código muerto del frontend; ESLint en configuración plana.
+
 ## [0.16.0] - 2026-12-14
 
 ### ✨ Nuevas Características
