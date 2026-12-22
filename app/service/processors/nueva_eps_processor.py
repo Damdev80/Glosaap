@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 from app.config.settings import HOMOLOGADOR_FILES, logger
 from app.service.processors.base_processor import BaseProcessor
 from app.service.processors.nueva_eps_codigo_objecion import (
+    COLUMNA_DEFINITIVA,
     agregar_codigo_definitivo,
     cargar_prioridad,
 )
@@ -69,6 +70,8 @@ def _read_sabi_table(path: str) -> pd.DataFrame:
 
 # Observacion fija de cabecera para las objeciones de Nueva EPS (FACTRAMED/SABI).
 CROOBSERV_NUEVA_EPS = "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
+# Subcarpeta (dentro de la carpeta de Nueva EPS) donde va el archivo de Objeciones.
+OBJECIONES_SUBDIR = "OBJECIONES"
 
 
 class NuevaEpsProcessor(BaseProcessor):
@@ -424,6 +427,7 @@ class NuevaEpsProcessor(BaseProcessor):
         used_by_fac: dict[str, set[Any]] = {}
         homologados: list[str] = []
         oid_serpros: list[str] = []
+        codigos_sql: list[str] = []
         cencos_list: list[str] = []
         niveles: list[str] = []
 
@@ -450,9 +454,11 @@ class NuevaEpsProcessor(BaseProcessor):
                 oid = matched_item.get("OidSerPro")
                 used_oids.add(oid)
                 oid_serpros.append(str(oid or ""))
+                codigos_sql.append(str(matched_item.get("CodigoIPS_Producto") or "").strip())
                 cencos_list.append(str(matched_item.get("CodigoCentroCosto") or ""))
             else:
                 oid_serpros.append("")
+                codigos_sql.append("")
                 cencos_list.append("")
 
             homologados.append(cod_homo)
@@ -460,14 +466,20 @@ class NuevaEpsProcessor(BaseProcessor):
 
         df_clean["Codigo homologado"] = homologados
         df_clean["OidSerPro_SQL"] = oid_serpros
+        df_clean["CodigoDGH_SQL"] = codigos_sql
         df_clean["CodigoCentroCosto_SQL"] = cencos_list
         df_clean["Nivel_Cruce_SQL"] = niveles
 
         # Construir archivo estandar de Objeciones (15 columnas)
         df_obj = pd.DataFrame(index=df_clean.index)
-        df_obj["CDCONSEC"] = ""
-        df_obj["CDFECDOC"] = ""
         df_obj["CRNCXC"] = df_clean["numero_factura"].apply(self._formatear_crncxc)
+        # CDCONSEC cuenta facturas, no lineas: todas las filas de una factura
+        # comparten consecutivo (mismo estandar que Previsora/Sanitas/Coosalud).
+        consecutivo = {f: i + 1 for i, f in enumerate(pd.unique(df_obj["CRNCXC"]))}
+        df_obj["CDCONSEC"] = df_obj["CRNCXC"].map(consecutivo)
+        # CDFECDOC = fecha en que se realiza el proceso (D/M/AAAA sin ceros).
+        ahora = datetime.now()
+        df_obj["CDFECDOC"] = f"{ahora.day}/{ahora.month}/{ahora.year}"
         # CROFECOBJ = fecha_notificacion del reporte de radicacion (por factura).
         fechas_notif = self._fechas_notificacion_por_factura(df_rad)
         df_obj["CROFECOBJ"] = df_clean["numero_factura"].map(
@@ -493,19 +505,33 @@ class NuevaEpsProcessor(BaseProcessor):
         df_obj["CRNCLAOBJ"] = ""
         df_obj["GENUSUARIO4"] = GENUSUARIO4_FIJO
         df_obj["CRNCONOBJ"] = df_clean["codigo_glosa"].astype(str)
-        df_obj["SLNSERPRO"] = df_clean.apply(
-            lambda r: r["OidSerPro_SQL"] or r["Codigo homologado"] or r.get("codigo_servicio", ""),
-            axis=1,
-        )
-        df_obj["CTNCENCOS"] = df_clean["CodigoCentroCosto_SQL"]
+        # SLNSERPRO = codigo de servicio DGH (homologado; si no hay, el codigo
+        # DGH del item cruzado en SQL). Nunca el OID interno ni el codigo EPS crudo.
+        df_obj["SLNSERPRO"] = [
+            homo or sql_cod
+            for homo, sql_cod in zip(
+                df_clean["Codigo homologado"], df_clean["CodigoDGH_SQL"], strict=True
+            )
+        ]
+        sin_codigo = int((df_obj["SLNSERPRO"] == "").sum())
+        if sin_codigo:
+            logger.warning(
+                "Nueva EPS: %d fila(s) sin codigo DGH (ni homologador ni cruce SQL); "
+                "SLNSERPRO queda vacio",
+                sin_codigo,
+            )
+        df_obj["CTNCENCOS"] = ""
         df_obj["IDRIPS"] = ""
         df_obj["CROVALOBJ"] = df_clean["_val_num"]
         df_obj["CRDOBSERV"] = df_clean.get("descripcion_nota_aclaratoria", "")
 
-        # Codigo unico por fila (tabla de prioridad configurable); no une filas.
-        self._last_objeciones_df = agregar_codigo_definitivo(
+        # CRNCONOBJ depurado: un solo codigo por fila segun la tabla de prioridad
+        # configurable ("A // B" -> el de mayor prioridad, o REVISAR). No une filas.
+        con_definitivo = agregar_codigo_definitivo(
             df_obj[OBJECIONES_COLUMNS], cargar_prioridad()
         )
+        con_definitivo["CRNCONOBJ"] = con_definitivo[COLUMNA_DEFINITIVA]
+        self._last_objeciones_df = con_definitivo[OBJECIONES_COLUMNS]
         return self._drop_internal_columns(df_clean)
 
     def save_results(
@@ -530,7 +556,18 @@ class NuevaEpsProcessor(BaseProcessor):
         saved.append(consolidado_path)
 
         if self._last_objeciones_df is not None and not self._last_objeciones_df.empty:
-            obj_path = os.path.join(output_dir, f"Objeciones_NUEVA_EPS_{ts}.xlsx")
+            obj_dir = os.path.join(output_dir, OBJECIONES_SUBDIR)
+            try:
+                os.makedirs(obj_dir, exist_ok=True)
+            except OSError as exc:
+                logger.warning(
+                    "No se pudo crear %s (%s); Objeciones se guarda en %s",
+                    obj_dir,
+                    exc,
+                    output_dir,
+                )
+                obj_dir = output_dir
+            obj_path = os.path.join(obj_dir, f"Objeciones_NUEVA_EPS_{ts}.xlsx")
             wb = openpyxl.Workbook()
             ws = wb.active
             ws.title = "Objeciones"

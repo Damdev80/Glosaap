@@ -1,6 +1,7 @@
 """Pruebas unitarias para NuevaEpsProcessor: validacion cruzada, duplicados, cascada SQL y Objeciones."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import openpyxl
@@ -161,30 +162,69 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
     obj_files = [p for p in saved if "Objeciones_NUEVA_EPS_" in p]
     assert len(obj_files) == 1
 
+    # El archivo de Objeciones va en la subcarpeta OBJECIONES.
+    assert Path(obj_files[0]).parent == out_dir / "OBJECIONES"
+    assert not any("Objeciones_NUEVA_EPS_" in p.name for p in out_dir.glob("*.xlsx"))
+
     wb = openpyxl.load_workbook(obj_files[0])
     ws = wb["Objeciones"]
     esperadas = list(OBJECIONES_COLUMNS)
-    esperadas.insert(esperadas.index("CRNCONOBJ") + 1, "CRNCONOBJ_DEFINITIVO")
     assert [ws.cell(1, c).value for c in range(1, ws.max_column + 1)] == esperadas
     assert ws.max_row == 4
-    assert ws.cell(2, esperadas.index("CRNCXC") + 1).value == "FC0000798676"
-    assert ws.cell(2, esperadas.index("SLNSERPRO") + 1).value == "1001"
-    assert float(ws.cell(2, esperadas.index("CROVALOBJ") + 1).value) == 933040.0
-    # Fila unificada "SO4101 // SO0301": CRNCONOBJ intacto y un solo codigo definitivo.
-    assert ws.cell(2, esperadas.index("CRNCONOBJ") + 1).value == "SO4101 // SO0301"
-    assert ws.cell(2, esperadas.index("CRNCONOBJ_DEFINITIVO") + 1).value == "SO4101"
-    # Cabecera fija de Nueva EPS en todas las filas.
-    for fila in range(2, ws.max_row + 1):
-        valor = {h: ws.cell(fila, i + 1).value for i, h in enumerate(esperadas)}
-        assert valor["CROREFERE"] in (None, "")
-        assert valor["IDRIPS"] in (None, "")
-        assert valor["CROCLAOBJ"] == 0
-        assert valor["CROOBSERV"] == "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
-    # CROFECOBJ = fecha_notificacion del reporte de radicacion (no la fecha de respuesta).
-    fechas = {
-        ws.cell(f, esperadas.index("CRNCXC") + 1).value: ws.cell(f, esperadas.index("CROFECOBJ") + 1).value
+    filas = {
+        ws.cell(f, esperadas.index("CRNCXC") + 1).value: {
+            h: ws.cell(f, i + 1).value for i, h in enumerate(esperadas)
+        }
         for f in range(2, ws.max_row + 1)
     }
-    assert fechas["FC0000798676"] == "20/09/2026"
-    assert fechas["FC0000803625"] == "21/09/2026"
-    assert fechas["FC0000803626"] in (None, "")
+    r1 = filas["FC0000798676"]
+    assert float(r1["CROVALOBJ"]) == 933040.0
+    # CRNCONOBJ ya depurado: de "SO4101 // SO0301" queda un solo codigo.
+    assert r1["CRNCONOBJ"] == "SO4101"
+    # SLNSERPRO = codigo DGH: homologado; si no hay, el codigo del item cruzado en SQL.
+    # Nunca el OID interno (1001, 2001, 3001).
+    assert r1["SLNSERPRO"] == "735301-DGH"
+    assert filas["FC0000803625"]["SLNSERPRO"] == "890201"
+    assert filas["FC0000803626"]["SLNSERPRO"] == "883101"
+    hoy = datetime.now()
+    for valor in filas.values():
+        assert valor["CROREFERE"] in (None, "")
+        assert valor["IDRIPS"] in (None, "")
+        assert valor["CTNCENCOS"] in (None, "")
+        assert valor["CROCLAOBJ"] == 0
+        assert valor["CROOBSERV"] == "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
+        assert valor["CDFECDOC"] == f"{hoy.day}/{hoy.month}/{hoy.year}"
+    # CDCONSEC cuenta facturas: 3 facturas distintas -> 1, 2, 3.
+    assert sorted(v["CDCONSEC"] for v in filas.values()) == [1, 2, 3]
+    # CROFECOBJ = fecha_notificacion del reporte de radicacion (no la fecha de respuesta).
+    assert r1["CROFECOBJ"] == "20/09/2026"
+    assert filas["FC0000803625"]["CROFECOBJ"] == "21/09/2026"
+    assert filas["FC0000803626"]["CROFECOBJ"] in (None, "")
+
+
+def test_cdconsec_cuenta_facturas_no_lineas(tmp_path: Path):
+    """Varias lineas de una misma factura comparten CDCONSEC."""
+    homo_path = tmp_path / "homo.xlsx"
+    pd.DataFrame([{"codigo_servicio": "A1", "Codigo homologado": "A1-DGH"}]).to_excel(
+        homo_path, index=False
+    )
+    gs_path = tmp_path / "glosas_servicio.xlsx"
+    base = {"descripcion": "X", "codigo_glosa": "FA1606 // SO2104", "descripcion_nota_aclaratoria": ""}
+    pd.DataFrame(
+        [
+            {**base, "numero_factura": "FC1", "item_id": "1", "codigo_servicio": "A1", "valor_glosa": "10"},
+            {**base, "numero_factura": "FC1", "item_id": "2", "codigo_servicio": "A1", "valor_glosa": "20"},
+            {**base, "numero_factura": "FC2", "item_id": "3", "codigo_servicio": "A1", "valor_glosa": "30"},
+            {**base, "numero_factura": "FC1", "item_id": "4", "codigo_servicio": "A1", "valor_glosa": "40"},
+        ]
+    ).to_excel(gs_path, index=False)
+
+    proc = NuevaEpsProcessor(homologador_path=str(homo_path), sql_provider=_FakeSqlProvider({}))
+    df_out, _ok, err = proc.process([str(gs_path)])
+    assert not err and df_out is not None
+    obj = proc._last_objeciones_df
+    consec = dict(zip(obj["CRNCXC"] + "|" + obj["CROVALOBJ"].astype(str), obj["CDCONSEC"], strict=True))
+    assert {k.split("|")[0]: v for k, v in consec.items()} == {"FC00001": 1, "FC00002": 2}
+    assert sorted(obj["CDCONSEC"].tolist()) == [1, 1, 1, 2]
+    assert set(obj["CRNCONOBJ"]) == {"SO2104"}
+    assert set(obj["SLNSERPRO"]) == {"A1-DGH"}

@@ -6,6 +6,19 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.6] - 2026-12-22
+
+### 🐛 Correcciones
+- **Objeciones Nueva EPS**:
+  - `CRNCONOBJ` ya viene depurado: un solo código por fila según la tabla de prioridad. La hoja vuelve a las 15 columnas estándar, sin `CRNCONOBJ_DEFINITIVO`.
+  - `CDCONSEC` cuenta facturas, no líneas: todas las líneas de una factura comparten el consecutivo.
+  - `CDFECDOC` lleva la fecha en que se hace el proceso (D/M/AAAA).
+  - `SLNSERPRO` lleva el código de servicio DGH: el homologado o, si no hay, el código del ítem cruzado en SQL. Antes ponía el OID interno de la base de datos.
+  - `CTNCENCOS` queda en blanco.
+  - El archivo `Objeciones_NUEVA_EPS_*.xlsx` se guarda en la subcarpeta `OBJECIONES` (`...\NUEVA_EPS\OBJECIONES`).
+
+---
+
 ## [0.17.5] - 2026-12-22
 
 ### 🐛 Correcciones
