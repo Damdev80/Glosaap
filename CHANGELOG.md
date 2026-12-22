@@ -6,6 +6,17 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.3] - 2026-12-22
+
+### 🐛 Correcciones
+- **Objeciones Nueva EPS**: estas columnas quedan fijas en todas las filas:
+  - `CROREFERE` vacía (antes llevaba el número de glosa de SABI).
+  - `IDRIPS` vacía (antes llevaba el `item_id`).
+  - `CROCLAOBJ` = `0`.
+  - `CROOBSERV` = `REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED`.
+
+---
+
 ## [0.17.2] - 2026-12-22
 
 ### 🐛 Correcciones

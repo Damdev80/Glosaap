@@ -173,3 +173,10 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
     # Fila unificada "SO4101 // SO0301": CRNCONOBJ intacto y un solo codigo definitivo.
     assert ws.cell(2, esperadas.index("CRNCONOBJ") + 1).value == "SO4101 // SO0301"
     assert ws.cell(2, esperadas.index("CRNCONOBJ_DEFINITIVO") + 1).value == "SO4101"
+    # Cabecera fija de Nueva EPS en todas las filas.
+    for fila in range(2, ws.max_row + 1):
+        valor = {h: ws.cell(fila, i + 1).value for i, h in enumerate(esperadas)}
+        assert valor["CROREFERE"] in (None, "")
+        assert valor["IDRIPS"] in (None, "")
+        assert valor["CROCLAOBJ"] == 0
+        assert valor["CROOBSERV"] == "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"

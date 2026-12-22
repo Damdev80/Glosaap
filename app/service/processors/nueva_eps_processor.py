@@ -67,6 +67,10 @@ def _read_sabi_table(path: str) -> pd.DataFrame:
     return pd.read_csv(p, dtype=str, keep_default_na=False)
 
 
+# Observacion fija de cabecera para las objeciones de Nueva EPS (FACTRAMED/SABI).
+CROOBSERV_NUEVA_EPS = "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
+
+
 class NuevaEpsProcessor(BaseProcessor):
     """Procesador para archivos SABI de Nueva EPS (Glosas por servicio + Radicacion)."""
 
@@ -446,14 +450,9 @@ class NuevaEpsProcessor(BaseProcessor):
             else "fecha_radicacion"
         )
         df_obj["CROFECOBJ"] = df_clean[fec_col].apply(self._formatear_fecha_dmy)
-        ref_col = (
-            "numero_glosa"
-            if "numero_glosa" in df_clean.columns
-            else "numero_radicacion_prefijo"
-        )
-        df_obj["CROREFERE"] = df_clean[ref_col].astype(str)
-        df_obj["CROOBSERV"] = ""
-        df_obj["CROCLAOBJ"] = ""
+        df_obj["CROREFERE"] = ""
+        df_obj["CROOBSERV"] = CROOBSERV_NUEVA_EPS
+        df_obj["CROCLAOBJ"] = 0
         df_obj["CRNCLAOBJ"] = ""
         df_obj["GENUSUARIO4"] = GENUSUARIO4_FIJO
         df_obj["CRNCONOBJ"] = df_clean["codigo_glosa"].astype(str)
@@ -462,7 +461,7 @@ class NuevaEpsProcessor(BaseProcessor):
             axis=1,
         )
         df_obj["CTNCENCOS"] = df_clean["CodigoCentroCosto_SQL"]
-        df_obj["IDRIPS"] = df_clean.get("item_id", "")
+        df_obj["IDRIPS"] = ""
         df_obj["CROVALOBJ"] = df_clean["_val_num"]
         df_obj["CRDOBSERV"] = df_clean.get("descripcion_nota_aclaratoria", "")
 
