@@ -163,8 +163,13 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
 
     wb = openpyxl.load_workbook(obj_files[0])
     ws = wb["Objeciones"]
-    assert [ws.cell(1, c).value for c in range(1, len(OBJECIONES_COLUMNS) + 1)] == OBJECIONES_COLUMNS
+    esperadas = list(OBJECIONES_COLUMNS)
+    esperadas.insert(esperadas.index("CRNCONOBJ") + 1, "CRNCONOBJ_DEFINITIVO")
+    assert [ws.cell(1, c).value for c in range(1, ws.max_column + 1)] == esperadas
     assert ws.max_row == 4
-    assert ws.cell(2, OBJECIONES_COLUMNS.index("CRNCXC") + 1).value == "FC0000798676"
-    assert ws.cell(2, OBJECIONES_COLUMNS.index("SLNSERPRO") + 1).value == "1001"
-    assert float(ws.cell(2, OBJECIONES_COLUMNS.index("CROVALOBJ") + 1).value) == 933040.0
+    assert ws.cell(2, esperadas.index("CRNCXC") + 1).value == "FC0000798676"
+    assert ws.cell(2, esperadas.index("SLNSERPRO") + 1).value == "1001"
+    assert float(ws.cell(2, esperadas.index("CROVALOBJ") + 1).value) == 933040.0
+    # Fila unificada "SO4101 // SO0301": CRNCONOBJ intacto y un solo codigo definitivo.
+    assert ws.cell(2, esperadas.index("CRNCONOBJ") + 1).value == "SO4101 // SO0301"
+    assert ws.cell(2, esperadas.index("CRNCONOBJ_DEFINITIVO") + 1).value == "SO4101"

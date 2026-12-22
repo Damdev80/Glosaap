@@ -479,12 +479,32 @@ def main(page: ft.Page):
 
         from app.ui.components.loading_overlay import ToastNotification
 
-        portal_url = os.getenv("GLOSA_WEB_PORTAL_URL", "http://localhost:3015")
-        try:
+        # GLOSA_WEB_PORTAL_URL fuerza una URL (p. ej. el dev server de Next en :3015).
+        # Sin ella, la app levanta su propio portal (API + web/out) en este PC.
+        portal_url = os.getenv("GLOSA_WEB_PORTAL_URL", "").strip()
+        if portal_url:
             webbrowser.open(portal_url)
             ToastNotification(page).info(f"Abriendo Portal Web en {portal_url}")
-        except Exception as err:
-            logger.warning("No se pudo abrir Portal Web: %s", err)
+            return
+
+        def _abrir() -> None:
+            from app.service.web_portal_server import PortalWebError, asegurar_portal
+
+            try:
+                url = asegurar_portal()
+            except PortalWebError as err:
+                logger.warning("Portal Web no disponible: %s", err)
+                ToastNotification(page).error(str(err), duration=6000)
+                return
+            except Exception as err:
+                logger.exception("Error iniciando el Portal Web")
+                ToastNotification(page).error(f"No se pudo iniciar el Portal Web: {err}")
+                return
+            webbrowser.open(url)
+            ToastNotification(page).success(f"Portal Web abierto en {url}")
+
+        ToastNotification(page).info("Iniciando Portal Web...")
+        threading.Thread(target=_abrir, name="abrir-portal-web", daemon=True).start()
 
     def go_to_eps_selection():
         """Navega a selección de EPS vía NavigationController."""

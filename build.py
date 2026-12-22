@@ -206,10 +206,24 @@ def build_main_executable():
         "--hidden-import", "pyodbc",
         "--collect-submodules", "app.service.dgh_sql",
         "--collect-submodules", "app.service.glosas_report",
+
+        # Portal Web embebido (boton "Ver web"): la app levanta la API
+        # FastAPI con uvicorn, que carga sus protocolos por nombre.
+        "--collect-submodules", "app.api",
+        "--collect-submodules", "uvicorn",
         
         # Archivo principal
         "main.py"
     ]
+
+    # Build estatico del dashboard (npm run build:static en web/). Sin el,
+    # "Ver web" no tiene nada que servir.
+    if os.path.isfile(os.path.join("web", "out", "index.html")):
+        cmd[-1:-1] = ["--add-data", "web/out;web/out"]
+        print("📦 Portal web incluido: web/out")
+    else:
+        print("⚠️  web/out no existe: el ejecutable no tendra Portal Web "
+              "(ejecuta 'npm run build:static' en web/)")
     
     # Agregar icono si existe
     icon_path = "assets/icons/app_logo.ico"

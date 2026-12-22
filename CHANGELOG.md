@@ -6,6 +6,17 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.1] - 2026-12-22
+
+### ✨ Nuevas Características
+- **Nueva EPS: código único de objeción**: la hoja Objeciones trae `CRNCONOBJ_DEFINITIVO` justo después de `CRNCONOBJ`. Cuando un servicio viene con varios conceptos (`"SO4101 // FA5801"`), se elige el de menor orden en la tabla configurable `app/config/nueva_eps_prioridad_objeciones.json`. Un solo código se deja igual; varios con alguno fuera de la tabla dan `REVISAR` (con registro en el log). No se modifican `CRNCONOBJ` ni las demás columnas, y no se unen filas. Para archivos ya generados: `python -m app.service.processors.nueva_eps_codigo_objecion <archivo.xlsx>`.
+
+### 🐛 Correcciones
+- **"Ver web" con el puerto caído**: el botón abría `localhost:3015` (el servidor de desarrollo de Next), que solo existe con `npm run dev`. Ahora la app levanta su propio portal (API + dashboard) en `127.0.0.1:8085`; si ese puerto lo ocupa otro programa, usa el siguiente libre, y si ya hay un portal Glosaap abierto, lo reutiliza. `GLOSA_WEB_PORTAL_URL` sigue forzando una URL.
+- **El instalador no incluía el dashboard**: `build.py` no empaquetaba `web/out` ni uvicorn. Ahora los incluye.
+
+---
+
 ## [0.17.0] - 2026-12-22
 
 ### ✨ Nuevas Características

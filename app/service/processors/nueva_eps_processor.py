@@ -16,6 +16,10 @@ from openpyxl.utils import get_column_letter
 
 from app.config.settings import HOMOLOGADOR_FILES, logger
 from app.service.processors.base_processor import BaseProcessor
+from app.service.processors.nueva_eps_codigo_objecion import (
+    agregar_codigo_definitivo,
+    cargar_prioridad,
+)
 from app.service.processors.previsora_processor import (
     GENUSUARIO4_FIJO,
     OBJECIONES_COLUMNS,
@@ -462,7 +466,10 @@ class NuevaEpsProcessor(BaseProcessor):
         df_obj["CROVALOBJ"] = df_clean["_val_num"]
         df_obj["CRDOBSERV"] = df_clean.get("descripcion_nota_aclaratoria", "")
 
-        self._last_objeciones_df = df_obj[OBJECIONES_COLUMNS].copy()
+        # Codigo unico por fila (tabla de prioridad configurable); no une filas.
+        self._last_objeciones_df = agregar_codigo_definitivo(
+            df_obj[OBJECIONES_COLUMNS], cargar_prioridad()
+        )
         return self._drop_internal_columns(df_clean)
 
     def save_results(
@@ -493,8 +500,9 @@ class NuevaEpsProcessor(BaseProcessor):
             ws.title = "Objeciones"
             fill = PatternFill(start_color="188DCC", end_color="188DCC", fill_type="solid")
             font = Font(bold=True, color="FFFFFF", size=10)
-            ws.append(OBJECIONES_COLUMNS)
-            for idx in range(1, len(OBJECIONES_COLUMNS) + 1):
+            columnas = list(self._last_objeciones_df.columns)
+            ws.append(columnas)
+            for idx in range(1, len(columnas) + 1):
                 c = ws.cell(row=1, column=idx)
                 c.fill = fill
                 c.font = font
@@ -503,7 +511,7 @@ class NuevaEpsProcessor(BaseProcessor):
                 ws.append(list(row))
             ws.freeze_panes = "A2"
             ws.auto_filter.ref = (
-                f"A1:{get_column_letter(len(OBJECIONES_COLUMNS))}"
+                f"A1:{get_column_letter(len(columnas))}"
                 f"{len(self._last_objeciones_df) + 1}"
             )
             wb.save(obj_path)

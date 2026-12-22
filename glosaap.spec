@@ -1,15 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all
 
-import os
-
-datas = [('app', 'app'), ('assets', 'assets')]
-if os.path.isdir('web/out'):
-    datas.append(('web/out', 'web/out'))
+datas = [('app', 'app'), ('assets', 'assets'), ('web/out', 'web/out')]
 binaries = []
 hiddenimports = ['pyodbc']
 hiddenimports += collect_submodules('app.service.dgh_sql')
 hiddenimports += collect_submodules('app.service.glosas_report')
+hiddenimports += collect_submodules('app.api')
+hiddenimports += collect_submodules('uvicorn')
 tmp_ret = collect_all('flet_desktop')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
