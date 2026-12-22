@@ -1,0 +1,31 @@
+{
+  "_descripcion": "Prioridad interna de auditoria para elegir un unico codigo CRNCONOBJ (Anexo Tecnico 3, Res. 2284 de 2023). 1 = gana. La resolucion no define prevalencia: este orden es criterio interno y se puede editar.",
+  "prioridad": {
+    "SO2104": 1,
+    "SO2101": 2,
+    "FA1606": 3,
+    "FA2702": 4,
+    "FA0703": 5,
+    "FA5802": 6,
+    "AU4303": 7,
+    "AU5802": 8,
+    "AU0302": 9,
+    "AU0802": 10,
+    "AU0702": 11,
+    "CL5801": 12,
+    "CL0801": 13,
+    "CL0601": 14,
+    "SO4101": 15,
+    "SO5801": 16,
+    "SO0801": 17,
+    "SO0803": 18,
+    "SO0301": 19,
+    "SO0401": 20,
+    "FA5801": 21,
+    "FA0801": 22,
+    "FA0601": 23,
+    "TA0801": 24,
+    "TA0701": 25,
+    "TA0601": 26
+  }
+}

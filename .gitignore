@@ -109,6 +109,8 @@ credentials.json
 # ============================
 !web/*.json
 !web/.eslintrc.json
+# Configuracion versionada (tabla de prioridad de objeciones Nueva EPS)
+!app/config/nueva_eps_prioridad_objeciones.json
 web/node_modules/
 web/.next/
 web/out/

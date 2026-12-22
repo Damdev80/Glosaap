@@ -6,6 +6,13 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.2] - 2026-12-22
+
+### 🐛 Correcciones
+- **Tabla de prioridad de objeciones Nueva EPS**: `app/config/nueva_eps_prioridad_objeciones.json` quedaba excluida por la regla `*.json` del `.gitignore`. Por eso la v0.17.1 se publicó sin ella, y el procesamiento de Nueva EPS fallaba. Ahora está versionada y se incluye en el instalador.
+
+---
+
 ## [0.17.1] - 2026-12-22
 
 ### ✨ Nuevas Características
