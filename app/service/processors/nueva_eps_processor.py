@@ -18,8 +18,10 @@ from app.config.settings import HOMOLOGADOR_FILES, logger
 from app.service.processors.base_processor import BaseProcessor
 from app.service.processors.nueva_eps_codigo_objecion import (
     COLUMNA_DEFINITIVA,
+    REVISAR,
     agregar_codigo_definitivo,
     cargar_prioridad,
+    codigos_fuera_de_tabla,
 )
 from app.service.processors.previsora_processor import (
     GENUSUARIO4_FIJO,
@@ -87,6 +89,9 @@ class NuevaEpsProcessor(BaseProcessor):
         self.sql_provider = sql_provider
         self._last_validacion_df: pd.DataFrame | None = None
         self._last_objeciones_df: pd.DataFrame | None = None
+        # Pendientes para revision manual (hojas del archivo Pendientes_NUEVA_EPS_*).
+        self._last_sin_homologar_df: pd.DataFrame | None = None
+        self._last_revisar_df: pd.DataFrame | None = None
         self._homologador_exact: dict[str, str] = {}
         self._homologador_norm: dict[str, str] = {}
 
@@ -532,7 +537,73 @@ class NuevaEpsProcessor(BaseProcessor):
         )
         con_definitivo["CRNCONOBJ"] = con_definitivo[COLUMNA_DEFINITIVA]
         self._last_objeciones_df = con_definitivo[OBJECIONES_COLUMNS]
+        self._construir_pendientes(df_clean, df_obj, con_definitivo)
         return self._drop_internal_columns(df_clean)
+
+    def _construir_pendientes(
+        self,
+        df_clean: pd.DataFrame,
+        df_obj: pd.DataFrame,
+        con_definitivo: pd.DataFrame,
+    ) -> None:
+        """Arma las listas que Cartera revisa a mano.
+
+        - Sin homologar: filas cuyo codigo_servicio no esta en el homologador
+          (SLNSERPRO vino del cruce SQL o quedo vacio).
+        - CRNCONOBJ a revisar: filas con varios codigos y alguno fuera de la
+          tabla de prioridad (CRNCONOBJ = REVISAR).
+        ``Fila_Objeciones`` es la fila del Excel de Objeciones (encabezado = 1).
+        """
+        prioridad = cargar_prioridad()
+        filas_excel = list(range(2, len(df_obj) + 2))
+        base = pd.DataFrame(
+            {
+                "Fila_Objeciones": filas_excel,
+                "CRNCXC": df_obj["CRNCXC"].tolist(),
+                "numero_factura": df_clean["numero_factura"].tolist(),
+                "codigo_servicio": df_clean.get("codigo_servicio", pd.Series("", index=df_clean.index)).tolist(),
+                "descripcion": df_clean.get("descripcion", pd.Series("", index=df_clean.index)).tolist(),
+                "CROVALOBJ": df_obj["CROVALOBJ"].tolist(),
+            }
+        )
+
+        homologados = df_clean["Codigo homologado"].astype(str).str.strip().tolist()
+        slnserpro = df_obj["SLNSERPRO"].astype(str).tolist()
+        mask_sin_homo = [not h for h in homologados]
+        sin_homo = base[mask_sin_homo].copy()
+        sin_homo["SLNSERPRO"] = [v for v, m in zip(slnserpro, mask_sin_homo, strict=True) if m]
+        sin_homo["Estado"] = [
+            "Sin codigo DGH (SLNSERPRO vacio)" if not v else "Tomado del cruce SQL (validar)"
+            for v in sin_homo["SLNSERPRO"]
+        ]
+        sin_homo["Nivel_Cruce_SQL"] = [
+            v for v, m in zip(df_clean["Nivel_Cruce_SQL"], mask_sin_homo, strict=True) if m
+        ]
+        self._last_sin_homologar_df = sin_homo.reset_index(drop=True)
+
+        originales = df_clean["codigo_glosa"].astype(str).tolist()
+        mask_revisar = [v == REVISAR for v in con_definitivo[COLUMNA_DEFINITIVA].tolist()]
+        revisar = base[mask_revisar].copy()
+        revisar["CRNCONOBJ_original"] = [o for o, m in zip(originales, mask_revisar, strict=True) if m]
+        revisar["Codigos_fuera_de_tabla"] = [
+            ", ".join(codigos_fuera_de_tabla(o, prioridad)) for o in revisar["CRNCONOBJ_original"]
+        ]
+        self._last_revisar_df = revisar.reset_index(drop=True)
+
+    def resumen_pendientes(self) -> dict[str, int]:
+        """Conteos de pendientes de la ultima homologacion (para el mensaje de estado)."""
+        sin_homo = self._last_sin_homologar_df
+        revisar = self._last_revisar_df
+        return {
+            "sin_homologar": 0 if sin_homo is None else len(sin_homo),
+            "sin_codigo_dgh": 0
+            if sin_homo is None
+            else int((sin_homo["SLNSERPRO"] == "").sum()),
+            "codigos_servicio_sin_homologar": 0
+            if sin_homo is None
+            else int(sin_homo["codigo_servicio"].astype(str).str.strip().nunique()),
+            "revisar": 0 if revisar is None else len(revisar),
+        }
 
     def save_results(
         self,
@@ -590,4 +661,46 @@ class NuevaEpsProcessor(BaseProcessor):
             wb.save(obj_path)
             saved.append(obj_path)
 
+            pendientes_path = self._guardar_pendientes(obj_dir, ts)
+            if pendientes_path:
+                saved.append(pendientes_path)
+
         return saved
+
+    def _guardar_pendientes(self, obj_dir: str, ts: str) -> str | None:
+        """Guarda Pendientes_NUEVA_EPS_<ts>.xlsx si hay algo que revisar a mano."""
+        sin_homo = self._last_sin_homologar_df
+        revisar = self._last_revisar_df
+        hay_sin_homo = sin_homo is not None and not sin_homo.empty
+        hay_revisar = revisar is not None and not revisar.empty
+        if not hay_sin_homo and not hay_revisar:
+            return None
+
+        path = os.path.join(obj_dir, f"Pendientes_NUEVA_EPS_{ts}.xlsx")
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            if hay_sin_homo:
+                resumen = (
+                    sin_homo.assign(
+                        codigo_servicio=sin_homo["codigo_servicio"].astype(str).str.strip()
+                    )
+                    .groupby("codigo_servicio", sort=False)
+                    .agg(
+                        descripcion=("descripcion", "first"),
+                        filas=("Fila_Objeciones", "count"),
+                        facturas=("CRNCXC", "nunique"),
+                        valor_total=("CROVALOBJ", "sum"),
+                        SLNSERPRO_usado=("SLNSERPRO", lambda v: ", ".join(sorted({x for x in v if x}))),
+                    )
+                    .reset_index()
+                    .sort_values("valor_total", ascending=False)
+                )
+                resumen.to_excel(writer, sheet_name="Codigos sin homologar", index=False)
+                sin_homo.to_excel(writer, sheet_name="SLNSERPRO sin homologar", index=False)
+            if hay_revisar:
+                revisar.to_excel(writer, sheet_name="CRNCONOBJ a revisar", index=False)
+            for ws in writer.book.worksheets:
+                ws.freeze_panes = "A2"
+                for col in ws.columns:
+                    largo = max(len(str(c.value or "")) for c in col[:200])
+                    ws.column_dimensions[col[0].column_letter].width = min(max(largo + 2, 10), 50)
+        return path

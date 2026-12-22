@@ -1117,8 +1117,23 @@ class WebDownloadView:
                     if df_proc is not None and not df_proc.empty:
                         saved = proc.save_results(df_proc, download_dir)
                         names = ", ".join(os.path.basename(s) for s in saved)
+                        pend = proc.resumen_pendientes()
+                        avisos = []
+                        if pend["sin_homologar"]:
+                            avisos.append(
+                                f"{pend['codigos_servicio_sin_homologar']} código(s) de servicio "
+                                f"sin homologar ({pend['sin_homologar']} filas, "
+                                f"{pend['sin_codigo_dgh']} sin SLNSERPRO)"
+                            )
+                        if pend["revisar"]:
+                            avisos.append(f"{pend['revisar']} fila(s) con CRNCONOBJ = REVISAR")
+                        pendientes_txt = (
+                            " | Pendientes: " + "; ".join(avisos) + " (ver Pendientes_NUEVA_EPS)"
+                            if avisos
+                            else ""
+                        )
                         self.update_nueva_eps_status(
-                            f"{result['message']} | Generados: {names}"
+                            f"{result['message']} | Generados: {names}{pendientes_txt}"
                         )
                     else:
                         self.update_nueva_eps_status(f"{result['message']}")

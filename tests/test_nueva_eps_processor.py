@@ -158,7 +158,9 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
     # Validar hoja Validacion_Facturas y archivo Objeciones
     out_dir = tmp_path / "salida"
     saved = proc.save_results(df_out, str(out_dir))
-    assert len(saved) == 2
+    # Consolidado + Objeciones + Pendientes (SIN_COD_1/2 no estan en el homologador).
+    assert len(saved) == 3
+    assert sum("Pendientes_NUEVA_EPS_" in p for p in saved) == 1
     obj_files = [p for p in saved if "Objeciones_NUEVA_EPS_" in p]
     assert len(obj_files) == 1
 
@@ -228,3 +230,77 @@ def test_cdconsec_cuenta_facturas_no_lineas(tmp_path: Path):
     assert sorted(obj["CDCONSEC"].tolist()) == [1, 1, 1, 2]
     assert set(obj["CRNCONOBJ"]) == {"SO2104"}
     assert set(obj["SLNSERPRO"]) == {"A1-DGH"}
+
+
+def test_pendientes_sin_homologar_y_revisar(tmp_path: Path):
+    """Pendientes_NUEVA_EPS lista los codigos sin homologar y los CRNCONOBJ = REVISAR."""
+    homo_path = tmp_path / "homo.xlsx"
+    pd.DataFrame([{"codigo_servicio": "A1", "Codigo homologado": "A1-DGH"}]).to_excel(
+        homo_path, index=False
+    )
+    gs_path = tmp_path / "glosas_servicio.xlsx"
+    base = {"descripcion_nota_aclaratoria": ""}
+    pd.DataFrame(
+        [
+            {**base, "numero_factura": "FC1", "item_id": "1", "codigo_servicio": "A1",
+             "descripcion": "CONSULTA", "valor_glosa": "5000", "codigo_glosa": "SO2104"},
+            {**base, "numero_factura": "FC1", "item_id": "2", "codigo_servicio": "B2",
+             "descripcion": "SIN HOMOLOGAR CON SQL", "valor_glosa": "20", "codigo_glosa": "FA1606"},
+            {**base, "numero_factura": "FC2", "item_id": "3", "codigo_servicio": "C3",
+             "descripcion": "SIN NADA", "valor_glosa": "30", "codigo_glosa": "SO4101 // XX9999"},
+        ]
+    ).to_excel(gs_path, index=False)
+    sql = _FakeSqlProvider(
+        {
+            "FC00001": [
+                {"OidSerPro": 9, "CodigoIPS_Producto": "B2-SQL", "CodigoCUPS": "B2",
+                 "NombreServicioProducto": "SIN HOMOLOGAR CON SQL",
+                 "ValorUnitarioEntidad": 20.0, "ValorTotalEntidad": 20.0},
+            ]
+        }
+    )
+    proc = NuevaEpsProcessor(homologador_path=str(homo_path), sql_provider=sql)
+    df_out, _ok, err = proc.process([str(gs_path)])
+    assert not err and df_out is not None
+
+    assert proc.resumen_pendientes() == {
+        "sin_homologar": 2,
+        "sin_codigo_dgh": 1,
+        "codigos_servicio_sin_homologar": 2,
+        "revisar": 1,
+    }
+    saved = proc.save_results(df_out, str(tmp_path / "out"))
+    pend = [p for p in saved if "Pendientes_NUEVA_EPS_" in p]
+    assert len(pend) == 1 and Path(pend[0]).parent.name == "OBJECIONES"
+
+    hojas = pd.read_excel(pend[0], sheet_name=None, dtype=str, keep_default_na=False)
+    assert set(hojas) == {"Codigos sin homologar", "SLNSERPRO sin homologar", "CRNCONOBJ a revisar"}
+    det = hojas["SLNSERPRO sin homologar"].set_index("codigo_servicio")
+    assert det.loc["B2", "SLNSERPRO"] == "B2-SQL"
+    assert det.loc["B2", "Estado"].startswith("Tomado del cruce SQL")
+    assert det.loc["C3", "SLNSERPRO"] == ""
+    assert det.loc["C3", "Estado"].startswith("Sin codigo DGH")
+    rev = hojas["CRNCONOBJ a revisar"].iloc[0]
+    assert rev["CRNCONOBJ_original"] == "SO4101 // XX9999"
+    assert rev["Codigos_fuera_de_tabla"] == "XX9999"
+    # Fila_Objeciones apunta a la fila real del Excel de Objeciones.
+    obj = openpyxl.load_workbook([p for p in saved if "Objeciones_NUEVA_EPS_" in p][0])["Objeciones"]
+    col = OBJECIONES_COLUMNS.index("CRNCONOBJ") + 1
+    assert obj.cell(int(rev["Fila_Objeciones"]), col).value == "REVISAR"
+
+
+def test_sin_pendientes_no_genera_archivo(tmp_path: Path):
+    homo_path = tmp_path / "homo.xlsx"
+    pd.DataFrame([{"codigo_servicio": "A1", "Codigo homologado": "A1-DGH"}]).to_excel(
+        homo_path, index=False
+    )
+    gs_path = tmp_path / "glosas_servicio.xlsx"
+    pd.DataFrame(
+        [{"numero_factura": "FC1", "item_id": "1", "codigo_servicio": "A1", "descripcion": "X",
+          "valor_glosa": "10", "codigo_glosa": "SO2104", "descripcion_nota_aclaratoria": ""}]
+    ).to_excel(gs_path, index=False)
+    proc = NuevaEpsProcessor(homologador_path=str(homo_path), sql_provider=_FakeSqlProvider({}))
+    df_out, _ok, _err = proc.process([str(gs_path)])
+    saved = proc.save_results(df_out, str(tmp_path / "out"))
+    assert not any("Pendientes_NUEVA_EPS_" in p for p in saved)
+    assert proc.resumen_pendientes()["revisar"] == 0

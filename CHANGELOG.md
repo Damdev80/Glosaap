@@ -6,6 +6,17 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.7] - 2026-12-22
+
+### ✨ Nuevas Características
+- **Pendientes de Nueva EPS**: junto al archivo de Objeciones (carpeta `OBJECIONES`) se genera `Pendientes_NUEVA_EPS_<ts>.xlsx`, solo si hay algo que revisar. Tiene tres hojas:
+  - **Codigos sin homologar**: cada `codigo_servicio` que no está en el homologador, con descripción, filas, facturas, valor total y el `SLNSERPRO` que se usó.
+  - **SLNSERPRO sin homologar**: el detalle por fila (`Fila_Objeciones`, factura, servicio, valor). Indica si el código se tomó del cruce SQL (hay que validarlo) o si quedó vacío.
+  - **CRNCONOBJ a revisar**: las filas en `REVISAR`, con el código original y los códigos que no están en la tabla de prioridad.
+- El mensaje al terminar la descarga dice cuántos pendientes hay.
+
+---
+
 ## [0.17.6] - 2026-12-22
 
 ### 🐛 Correcciones
