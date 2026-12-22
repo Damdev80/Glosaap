@@ -4,6 +4,7 @@ from __future__ import annotations
 import calendar
 import os
 import sys
+import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -138,6 +139,36 @@ def unificar_archivos_descargados(
     return str(out), len(merged)
 
 
+_MARCAS_BLOQUEO = (
+    "ebusy",
+    "eperm",
+    "eacces",
+    "resource busy",
+    "locked",
+    "being used by another process",
+    "permission denied",
+)
+
+
+def _es_error_bloqueo(exc: BaseException) -> bool:
+    """True si el error al guardar es por archivo abierto/bloqueado o sin permiso."""
+    if isinstance(exc, PermissionError):
+        return True
+    texto = str(exc).lower()
+    return any(marca in texto for marca in _MARCAS_BLOQUEO)
+
+
+def _ruta_libre(path: str) -> str:
+    """Devuelve path, o path con sufijo _2, _3... si ya existe."""
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{base}_{n}{ext}"):
+        n += 1
+    return f"{base}_{n}{ext}"
+
+
 class NuevaEpsScraper(BaseScraper):
     """Automatizacion para portal Nueva EPS (VCO) -> SABI Reportes de radicacion."""
 
@@ -269,10 +300,48 @@ class NuevaEpsScraper(BaseScraper):
             descargar_btn.click()
         download = dl_info.value
         filename = download.suggested_filename or f"sabi_{rep_code}_{ini_str}_a_{fin_str}.csv"
-        dest = os.path.join(self.download_dir, filename)
-        download.save_as(dest)
-        self.log(f"Descargado ({rep_code}): {filename}")
+        dest = self._guardar_descarga(download, os.path.join(self.download_dir, filename))
+        self.log(f"Descargado ({rep_code}): {os.path.basename(dest)}")
         return dest
+
+    def _guardar_descarga(self, download, dest: str) -> str:
+        """Guarda la descarga sin abortar si el destino esta abierto o bloqueado.
+
+        En carpetas de red (SERVIDOR compartido) un CSV con el mismo nombre puede estar
+        abierto en Excel por otro usuario: Playwright falla con EBUSY/EPERM. En
+        ese caso se guarda con un nombre con fecha y hora; si tampoco se puede,
+        en una carpeta temporal local. Devuelve la ruta final.
+        """
+        try:
+            download.save_as(dest)
+            return dest
+        except Exception as exc:
+            if not _es_error_bloqueo(exc):
+                raise
+            primer_error = exc
+
+        base, ext = os.path.splitext(dest)
+        alterno = _ruta_libre(f"{base}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}")
+        try:
+            download.save_as(alterno)
+            self.log(
+                f"Aviso: {os.path.basename(dest)} esta abierto o bloqueado "
+                f"(¿abierto en Excel?); se guardo como {os.path.basename(alterno)}."
+            )
+            return alterno
+        except Exception as exc:
+            if not _es_error_bloqueo(exc) and not isinstance(exc, OSError):
+                raise
+
+        local_dir = os.path.join(tempfile.gettempdir(), "glosaap_sabi")
+        os.makedirs(local_dir, exist_ok=True)
+        local = _ruta_libre(os.path.join(local_dir, os.path.basename(alterno)))
+        download.save_as(local)
+        self.log(
+            f"Aviso: no se pudo escribir en {os.path.dirname(dest)} ({primer_error}); "
+            f"se guardo en la carpeta local {local}."
+        )
+        return local
 
     def login_and_download(
         self,

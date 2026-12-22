@@ -6,6 +6,13 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.17.5] - 2026-12-22
+
+### 🐛 Correcciones
+- **Descarga Nueva EPS (SABI) con archivo bloqueado**: si un CSV con el mismo nombre estaba abierto en la carpeta de red (por ejemplo en Excel), fallaba con `EBUSY: resource busy or locked` y se perdía toda la descarga. Ahora se guarda con un nombre que lleva fecha y hora y queda un aviso en el registro. Si la carpeta de red tampoco responde, se guarda en una carpeta temporal local (`%TEMP%\glosaap_sabi`).
+
+---
+
 ## [0.17.4] - 2026-12-22
 
 ### 🐛 Correcciones

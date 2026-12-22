@@ -145,3 +145,60 @@ def test_nueva_eps_scraper_flujo_completo_mockeado(tmp_path: Path):
     assert res["unified_xlsx"] is not None
     assert Path(res["unified_xlsx"]).is_file()
     mock_page.select_option.assert_called_with("#r-reporte", "glosas_servicio")
+
+
+class _DescargaFalsa:
+    """Simula playwright Download: falla con EBUSY en las rutas bloqueadas."""
+
+    def __init__(self, bloqueadas: set[str], error: str = "EBUSY: resource busy or locked, copyfile"):
+        self.bloqueadas = bloqueadas
+        self.error = error
+        self.guardados: list[str] = []
+
+    def save_as(self, path: str) -> None:
+        if any(path.startswith(b) for b in self.bloqueadas):
+            raise RuntimeError(self.error)
+        Path(path).write_text("a,b\n1,2\n", encoding="utf-8")
+        self.guardados.append(path)
+
+
+def _scraper(tmp_path: Path):
+    from app.service.web_scraper.nueva_eps_scraper import NuevaEpsScraper
+
+    logs: list[str] = []
+    s = NuevaEpsScraper(download_dir=str(tmp_path), progress_callback=logs.append)
+    return s, logs
+
+
+def test_guardar_descarga_normal(tmp_path: Path):
+    s, _ = _scraper(tmp_path)
+    dest = str(tmp_path / "reporte_radicacion.csv")
+    assert s._guardar_descarga(_DescargaFalsa(set()), dest) == dest
+    assert Path(dest).exists()
+
+
+def test_guardar_descarga_destino_bloqueado_usa_nombre_con_hora(tmp_path: Path):
+    s, logs = _scraper(tmp_path)
+    dest = str(tmp_path / "reporte_radicacion.csv")
+    Path(dest).write_text("abierto en excel", encoding="utf-8")
+    final = s._guardar_descarga(_DescargaFalsa({dest}), dest)
+    assert final != dest and final.startswith(str(tmp_path / "reporte_radicacion_"))
+    assert final.endswith(".csv") and Path(final).exists()
+    assert Path(dest).read_text(encoding="utf-8") == "abierto en excel"
+    assert any("bloqueado" in m for m in logs)
+
+
+def test_guardar_descarga_carpeta_inaccesible_usa_temporal_local(tmp_path: Path):
+    s, logs = _scraper(tmp_path)
+    dest = str(tmp_path / "reporte_radicacion.csv")
+    final = s._guardar_descarga(_DescargaFalsa({str(tmp_path)}), dest)
+    assert "glosaap_sabi" in final and Path(final).exists()
+    assert any("carpeta local" in m for m in logs)
+    Path(final).unlink()
+
+
+def test_guardar_descarga_otro_error_se_propaga(tmp_path: Path):
+    s, _ = _scraper(tmp_path)
+    dest = str(tmp_path / "r.csv")
+    with pytest.raises(RuntimeError, match="Download canceled"):
+        s._guardar_descarga(_DescargaFalsa({dest}, error="Download canceled"), dest)
