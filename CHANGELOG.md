@@ -6,6 +6,13 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.19.1] - 2026-12-23
+
+### 🎨 Interfaz
+- **Descarga Web en una sola columna**: arriba, la barra de pasos en horizontal (Iniciar sesión → Descargar → … → Objeciones). Debajo, la Configuración en dos columnas (Credenciales | Reporte y periodo); al iniciar se pliega a un resumen con "Editar". Luego viene el Progreso a todo el ancho, con avisos, archivos y registro. Reemplaza el formulario a la izquierda con el panel a la derecha de la 0.19.0.
+
+---
+
 ## [0.19.0] - 2026-12-23
 
 ### ✨ Nuevas Características

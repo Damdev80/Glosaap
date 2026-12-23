@@ -311,10 +311,18 @@ _STEP_LOOK = {
 
 
 class Stepper:
-    """Lista vertical de pasos con estado (pendiente/en curso/listo/error/esperando)."""
+    """Pasos con estado (pendiente/en curso/listo/error/esperando).
 
-    def __init__(self, steps: Sequence[tuple[str, str]]):
-        self.control = ft.Column(spacing=0)
+    ``horizontal=True`` los pone en fila (barra superior de un proceso).
+    """
+
+    def __init__(self, steps: Sequence[tuple[str, str]], horizontal: bool = False):
+        self.horizontal = horizontal
+        self.control = (
+            ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.START)
+            if horizontal
+            else ft.Column(spacing=0)
+        )
         self.reset(steps)
 
     def reset(self, steps: Sequence[tuple[str, str]]) -> None:
@@ -344,6 +352,9 @@ class Stepper:
         return None
 
     def _render(self) -> None:
+        if self.horizontal:
+            self._render_horizontal()
+            return
         filas: list[ft.Control] = []
         for i, key in enumerate(self.keys):
             icono, kind = _STEP_LOOK[self.states[key]]
@@ -375,6 +386,54 @@ class Stepper:
             )
             filas.append(linea)
         self.control.controls = filas
+
+
+    def _render_horizontal(self) -> None:
+        items: list[ft.Control] = []
+        for i, key in enumerate(self.keys):
+            estado = self.states[key]
+            icono, kind = _STEP_LOOK[estado]
+            color = t.status_color(kind)
+            activo = estado != STEP_PENDING
+            textos: list[ft.Control] = [
+                ft.Text(
+                    self.labels[key],
+                    size=t.TEXT_SM,
+                    weight=ft.FontWeight.W_600 if activo else ft.FontWeight.W_400,
+                    color=ft.Colors.ON_SURFACE if activo else ft.Colors.ON_SURFACE_VARIANT,
+                    text_align=ft.TextAlign.CENTER,
+                )
+            ]
+            if self.details[key]:
+                textos.append(
+                    ft.Text(self.details[key], size=t.TEXT_XS, color=color, text_align=ft.TextAlign.CENTER)
+                )
+            circulo = ft.Container(
+                content=ft.Icon(icono, size=22, color=color),
+                bgcolor=t.tint(color, 0.12) if activo else None,
+                border_radius=999,
+                padding=4,
+            )
+            items.append(
+                ft.Column(
+                    [circulo, *textos],
+                    spacing=4,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    expand=True,
+                )
+            )
+            if i < len(self.keys) - 1:
+                siguiente_activo = self.states[self.keys[i + 1]] != STEP_PENDING
+                items.append(
+                    ft.Container(
+                        height=2,
+                        width=40,
+                        bgcolor=t.status_color("success") if siguiente_activo else ft.Colors.OUTLINE_VARIANT,
+                        margin=ft.margin.only(top=16),
+                        border_radius=1,
+                    )
+                )
+        self.control.controls = items
 
 
 # ---------------------------------------------------------------------------
@@ -451,7 +510,7 @@ _LEVEL_ICON = {
 
 
 class ProgressPanel:
-    """Panel derecho de un proceso: estado, stepper, resultados y registro."""
+    """Panel de un proceso: estado, (stepper), avisos, archivos y registro."""
 
     MAX_LOG = 300
 
@@ -461,11 +520,15 @@ class ProgressPanel:
         on_open: Callable[[str], None],
         on_open_folder: Callable[[str], None],
         idle_text: str = "Completa el formulario y pulsa el botón para empezar.",
+        include_stepper: bool = True,
+        expand: bool = True,
+        horizontal_stepper: bool = False,
+        log_height: int = 260,
     ):
         self.on_open = on_open
         self.on_open_folder = on_open_folder
         self.idle_text = idle_text
-        self.stepper = Stepper(steps)
+        self.stepper = Stepper(steps, horizontal=horizontal_stepper)
         self.status_holder = ft.Container(content=badge("Sin iniciar", "neutral"))
         self.notice_holder = ft.Column(spacing=t.SPACE_SM)
         self.results = ft.Column(spacing=t.SPACE_SM)
@@ -484,24 +547,24 @@ class ProgressPanel:
                         [title("Progreso", size=t.TEXT_LG), self.status_holder],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
-                    self.stepper.control,
+                    *([self.stepper.control] if include_stepper else []),
                     self.notice_holder,
                     self.results_section,
                     divider(),
                     ft.Text("Registro", size=t.TEXT_MD, weight=ft.FontWeight.W_600),
                     ft.Container(
                         content=self.log_view,
-                        height=260,
+                        height=log_height,
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
                         border_radius=t.RADIUS_MD,
                         padding=t.SPACE_MD,
                     ),
                 ],
                 spacing=t.SPACE_LG,
-                expand=True,
-                scroll=ft.ScrollMode.AUTO,
+                expand=expand,
+                scroll=ft.ScrollMode.AUTO if expand else None,
             ),
-            expand=True,
+            expand=expand,
         )
 
     # Estado general -------------------------------------------------------

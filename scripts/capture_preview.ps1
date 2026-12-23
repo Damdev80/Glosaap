@@ -16,6 +16,8 @@ public class W {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   public struct RECT { public int L, T, R, B; }
 }
 "@
@@ -33,6 +35,8 @@ try {
     }
     if ($h -eq [IntPtr]::Zero) { throw "No aparecio la ventana GlosaapPreview" }
     Start-Sleep -Seconds $Espera
+    # Si la ventana quedo minimizada, restaurarla sin traerla al frente.
+    if ([W]::IsIconic($h)) { [W]::ShowWindow($h, 4) | Out-Null; Start-Sleep -Seconds 2 }
     $r = New-Object W+RECT
     [W]::GetWindowRect($h, [ref]$r) | Out-Null
     $ancho = $r.R - $r.L; $alto = $r.B - $r.T
