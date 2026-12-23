@@ -398,6 +398,32 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
         finally:
             conn.close()
 
+    def fetch_estado_cartera(self, facturas: list[str]) -> dict[str, int]:
+        """Codigo CXCESTCAR por factura (solo lectura, lotes de 500 parametros).
+
+        Facturas que no estan en CRNCXC (tipo 1, confirmadas) no aparecen en el
+        resultado. Si un documento tiene varias filas, gana la de OID mas alto.
+        """
+        docs = sorted({_clean_text(f).upper() for f in facturas if _clean_text(f)})
+        if not docs:
+            return {}
+        if pyodbc is None:
+            raise RuntimeError("pyodbc no esta disponible en este entorno.")
+        conn = pyodbc.connect(self.build_connection_string(), timeout=self.timeout)
+        estados: dict[str, int] = {}
+        try:
+            cur = conn.cursor()
+            for i in range(0, len(docs), 500):
+                lote = docs[i : i + 500]
+                cur.execute(queries._build_estado_cartera_sql(len(lote)), lote)
+                for doc, codigo in cur.fetchall():
+                    clave = _clean_text(doc).upper()
+                    if clave and clave not in estados and codigo is not None:
+                        estados[clave] = int(codigo)
+        finally:
+            conn.close()
+        return estados
+
     def fetch_inventario_y_gestion(
         self,
         fecha_desde: date | str,

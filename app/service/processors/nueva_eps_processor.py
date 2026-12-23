@@ -1,6 +1,7 @@
 """Procesador de glosas para Nueva EPS (SABI): validacion cruzada, cascada SQL, homologador y Objeciones."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
@@ -75,6 +76,129 @@ CROOBSERV_NUEVA_EPS = "REG, GLOSA REPORTADA EN PLATAFORMA FACTRAMED"
 # Subcarpeta (dentro de la carpeta de Nueva EPS) donde va el archivo de Objeciones.
 OBJECIONES_SUBDIR = "OBJECIONES"
 
+# --- Proceso en 2 pasos -----------------------------------------------------
+# Paso 1: solo las facturas con estos estados de validacion pasan directo a
+# Objeciones; las demas van al archivo intermedio que Cartera corrige a mano.
+ESTADOS_CONCILIADOS = frozenset({"CONCILIADA", "CONCILIADA_TRAS_UNIFICAR"})
+INTERMEDIO_PREFIX = "Intermedio_NUEVA_EPS_"
+ESTADO_PREFIX = ".estado_NUEVA_EPS_"
+HOJA_INTERMEDIO = "Revisar"
+# Columnas de solo referencia del intermedio (se ignoran al continuar).
+REF_PREFIX = "REF_"
+_COLUMNAS_EDITABLES = (
+    "numero_factura",
+    "codigo_servicio",
+    "descripcion",
+    "codigo_glosa",
+    "valor_glosa",
+    "valor_glosado",
+    "descripcion_nota_aclaratoria",
+)
+_VERSION_ESTADO = 1
+
+# Estado de cartera de la factura en DGH (CRNCXC.CXCESTCAR), solo informativo.
+COLUMNA_ESTADO_CARTERA = "ESTADO_CARTERA"
+ESTADOS_CARTERA: dict[int, str] = {
+    0: "Sin radicar",
+    1: "Radicada",
+    2: "Radicada entidad",
+    3: "Objetada",
+    4: "Contestada radicada",
+    5: "Aceptada",
+    6: "Certificada parcial",
+    7: "Certificada total",
+    8: "No subsanable",
+    9: "Difícil recaudo",
+    10: "Factura devuelta",
+    11: "Glosa ratificada",
+    12: "Radicación trámite de objeción",
+    13: "Devolución de factura",
+}
+ESTADO_CARTERA_OTRO = "Otro / Sin definir"
+ESTADO_CARTERA_NO_ENCONTRADA = "No encontrada en DGH"
+ESTADO_CARTERA_SIN_SQL = "Sin conexión SQL"
+ESTADO_CARTERA_ERROR = "Error consultando SQL"
+
+_pos_crncxc = OBJECIONES_COLUMNS.index("CRNCXC") + 1
+# Objeciones de Nueva EPS: estandar DGH + ESTADO_CARTERA al lado de CRNCXC.
+OBJECIONES_COLUMNS_NUEVA_EPS = [
+    *OBJECIONES_COLUMNS[:_pos_crncxc],
+    COLUMNA_ESTADO_CARTERA,
+    *OBJECIONES_COLUMNS[_pos_crncxc:],
+]
+
+
+class IntermedioBloqueadoError(RuntimeError):
+    """El archivo intermedio sigue abierto (Excel) y no se puede leer completo."""
+
+
+class IntermedioInvalidoError(ValueError):
+    """El archivo intermedio o su estado no se pueden usar para continuar."""
+
+
+def nombre_estado_cartera(codigo: Any) -> str:
+    try:
+        return ESTADOS_CARTERA.get(int(codigo), ESTADO_CARTERA_OTRO)
+    except (TypeError, ValueError):
+        return ESTADO_CARTERA_OTRO
+
+
+def _df_a_registros(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Registros JSON-serializables (NaN -> None)."""
+    if df is None or df.empty:
+        return []
+    limpio = df.astype(object).where(pd.notna(df), None)
+    return limpio.to_dict("records")
+
+
+def _escribir_json_atomico(path: str, contenido: dict[str, Any]) -> None:
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(contenido, fh, ensure_ascii=False, indent=1, default=str)
+    os.replace(tmp, path)
+
+
+def _leer_estado(path: str) -> dict[str, Any]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            estado = json.load(fh)
+    except FileNotFoundError as exc:
+        raise IntermedioInvalidoError(f"No se encontró el estado del proceso: {path}") from exc
+    except (OSError, ValueError) as exc:
+        raise IntermedioInvalidoError(f"Estado del proceso ilegible ({path}): {exc}") from exc
+    if not isinstance(estado, dict) or estado.get("version") != _VERSION_ESTADO:
+        raise IntermedioInvalidoError(f"Estado del proceso con formato desconocido: {path}")
+    return estado
+
+
+def _celda_a_texto(valor: Any) -> str:
+    """Texto de una celda leida con dtype=object (evita '123.0' en codigos)."""
+    if valor is None or (isinstance(valor, float) and pd.isna(valor)):
+        return ""
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    if isinstance(valor, (pd.Timestamp, datetime)):
+        return valor.strftime("%Y-%m-%d %H:%M:%S")
+    return str(valor).strip()
+
+
+def buscar_estado_pendiente(output_dir: str) -> str | None:
+    """Estado del paso 1 mas reciente que aun no se completo (o None)."""
+    candidatos: list[Path] = []
+    for carpeta in (Path(output_dir) / OBJECIONES_SUBDIR, Path(output_dir)):
+        try:
+            candidatos.extend(carpeta.glob(f"{ESTADO_PREFIX}*.json"))
+        except OSError:
+            continue
+    for path in sorted(set(candidatos), key=lambda p: p.name, reverse=True):
+        try:
+            estado = _leer_estado(str(path))
+        except IntermedioInvalidoError:
+            continue
+        if not estado.get("procesado"):
+            return str(path)
+    return None
+
 
 class NuevaEpsProcessor(BaseProcessor):
     """Procesador para archivos SABI de Nueva EPS (Glosas por servicio + Radicacion)."""
@@ -94,6 +218,8 @@ class NuevaEpsProcessor(BaseProcessor):
         self._last_revisar_df: pd.DataFrame | None = None
         self._homologador_exact: dict[str, str] = {}
         self._homologador_norm: dict[str, str] = {}
+        # Provider SQL creado bajo demanda (None = no intentado, False = sin conexion).
+        self._provider_auto: Any = None
 
     def load_homologador(self) -> bool:
         """Carga nueva_eps_homologador.xlsx (codigo_servicio -> Codigo homologado)."""
@@ -199,20 +325,49 @@ class NuevaEpsProcessor(BaseProcessor):
         norm = _norm_code(raw)
         return self._homologador_norm.get(norm, "")
 
-    def _fetch_sql_items_map(self, facturas: list[str]) -> dict[str, list[dict[str, Any]]]:
-        """Consulta SQL Server por factura unica si hay conectividad disponible."""
-        result: dict[str, list[dict[str, Any]]] = {}
-        provider = self.sql_provider
-        if provider is None:
+    def _obtener_provider(self) -> Any:
+        """Provider SQL inyectado o uno propio si hay conectividad (None si no)."""
+        if self.sql_provider is not None:
+            return self.sql_provider
+        if self._provider_auto is None:
             try:
                 from app.service.dgh_sql_provider import DghSqlGlosasProvider
 
                 provider = DghSqlGlosasProvider(timeout=8)
-                test = provider.test_connection()
-                if not test.get("ok"):
-                    return result
-            except Exception:
-                return result
+                self._provider_auto = (
+                    provider if provider.test_connection().get("ok") else False
+                )
+            except Exception as exc:
+                logger.debug("Sin conexion SQL para Nueva EPS: %s", exc)
+                self._provider_auto = False
+        return self._provider_auto or None
+
+    def _estado_cartera_por_factura(self, crncxcs: list[str]) -> dict[str, str]:
+        """CRNCXC -> nombre del estado de cartera DGH (solo informativo)."""
+        unicos = sorted({str(c or "").strip().upper() for c in crncxcs if str(c or "").strip()})
+        if not unicos:
+            return {}
+        provider = self._obtener_provider()
+        if provider is None or not hasattr(provider, "fetch_estado_cartera"):
+            logger.warning("Nueva EPS: sin conexion SQL; ESTADO_CARTERA = '%s'", ESTADO_CARTERA_SIN_SQL)
+            return dict.fromkeys(unicos, ESTADO_CARTERA_SIN_SQL)
+        try:
+            codigos = provider.fetch_estado_cartera(unicos)
+        except Exception as exc:
+            logger.warning("Nueva EPS: no se pudo consultar el estado de cartera: %s", exc)
+            return dict.fromkeys(unicos, ESTADO_CARTERA_ERROR)
+        codigos = {str(k).strip().upper(): v for k, v in (codigos or {}).items()}
+        return {
+            c: nombre_estado_cartera(codigos[c]) if c in codigos else ESTADO_CARTERA_NO_ENCONTRADA
+            for c in unicos
+        }
+
+    def _fetch_sql_items_map(self, facturas: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """Consulta SQL Server por factura unica si hay conectividad disponible."""
+        result: dict[str, list[dict[str, Any]]] = {}
+        provider = self._obtener_provider()
+        if provider is None:
+            return result
 
         for fac in facturas:
             crncxc = self._formatear_crncxc(fac)
@@ -414,21 +569,38 @@ class NuevaEpsProcessor(BaseProcessor):
 
         return None, "Sin cruce SQL"
 
-    def homologate(self, data: dict[str, pd.DataFrame]) -> pd.DataFrame:
-        """Ejecuta validacion, cascada SQL de 3 niveles, homologacion Excel y Objeciones."""
+    @staticmethod
+    def _facturas_unicas(df: pd.DataFrame) -> list[str]:
+        return sorted(
+            {str(v or "").strip() for v in df["numero_factura"] if str(v or "").strip()}
+        )
+
+    def _validar(
+        self, data: dict[str, pd.DataFrame]
+    ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, list[dict[str, Any]]]]:
+        """Paso de validacion: cruce SQL de items + unificacion de duplicados."""
         df_glosas = data["glosas_servicio"]
-        df_rad = data.get("radicacion")
-
-        facturas_unicas = sorted(
-            {str(v or "").strip() for v in df_glosas["numero_factura"] if str(v or "").strip()}
-        )
-        sql_items_by_fac = self._fetch_sql_items_map(facturas_unicas)
-
+        sql_items_by_fac = self._fetch_sql_items_map(self._facturas_unicas(df_glosas))
         df_clean, df_validacion = self._validar_y_unificar_duplicados(
-            df_glosas, df_rad, sql_items_by_fac
+            df_glosas, data.get("radicacion"), sql_items_by_fac
         )
-        self._last_validacion_df = df_validacion
+        return df_clean, df_validacion, sql_items_by_fac
 
+    def homologate(self, data: dict[str, pd.DataFrame]) -> pd.DataFrame:
+        """Validacion + Objeciones en un solo paso (sin archivo intermedio)."""
+        df_clean, df_validacion, sql_items_by_fac = self._validar(data)
+        self._last_validacion_df = df_validacion
+        fechas_notif = self._fechas_notificacion_por_factura(data.get("radicacion"))
+        return self._armar_objeciones(df_clean, fechas_notif, sql_items_by_fac)
+
+    def _armar_objeciones(
+        self,
+        df_clean: pd.DataFrame,
+        fechas_notif: dict[str, str],
+        sql_items_by_fac: dict[str, list[dict[str, Any]]],
+    ) -> pd.DataFrame:
+        """Cascada SQL de 3 niveles, homologacion Excel y archivo de Objeciones."""
+        df_clean = df_clean.reset_index(drop=True)
         used_by_fac: dict[str, set[Any]] = {}
         homologados: list[str] = []
         oid_serpros: list[str] = []
@@ -478,6 +650,11 @@ class NuevaEpsProcessor(BaseProcessor):
         # Construir archivo estandar de Objeciones (15 columnas)
         df_obj = pd.DataFrame(index=df_clean.index)
         df_obj["CRNCXC"] = df_clean["numero_factura"].apply(self._formatear_crncxc)
+        # ESTADO_CARTERA: estado de la factura en DGH (CXCESTCAR), solo informativo.
+        estados_cartera = self._estado_cartera_por_factura(df_obj["CRNCXC"].tolist())
+        df_obj[COLUMNA_ESTADO_CARTERA] = df_obj["CRNCXC"].map(
+            lambda c: estados_cartera.get(str(c or "").strip().upper(), ESTADO_CARTERA_NO_ENCONTRADA)
+        )
         # CDCONSEC cuenta facturas, no lineas: todas las filas de una factura
         # comparten consecutivo (mismo estandar que Previsora/Sanitas/Coosalud).
         consecutivo = {f: i + 1 for i, f in enumerate(pd.unique(df_obj["CRNCXC"]))}
@@ -486,7 +663,6 @@ class NuevaEpsProcessor(BaseProcessor):
         ahora = datetime.now()
         df_obj["CDFECDOC"] = f"{ahora.day}/{ahora.month}/{ahora.year}"
         # CROFECOBJ = fecha_notificacion del reporte de radicacion (por factura).
-        fechas_notif = self._fechas_notificacion_por_factura(df_rad)
         df_obj["CROFECOBJ"] = df_clean["numero_factura"].map(
             lambda f: fechas_notif.get(str(f or "").strip().upper(), "")
         )
@@ -533,10 +709,10 @@ class NuevaEpsProcessor(BaseProcessor):
         # CRNCONOBJ depurado: un solo codigo por fila segun la tabla de prioridad
         # configurable ("A // B" -> el de mayor prioridad, o REVISAR). No une filas.
         con_definitivo = agregar_codigo_definitivo(
-            df_obj[OBJECIONES_COLUMNS], cargar_prioridad()
+            df_obj[OBJECIONES_COLUMNS_NUEVA_EPS], cargar_prioridad()
         )
         con_definitivo["CRNCONOBJ"] = con_definitivo[COLUMNA_DEFINITIVA]
-        self._last_objeciones_df = con_definitivo[OBJECIONES_COLUMNS]
+        self._last_objeciones_df = con_definitivo[OBJECIONES_COLUMNS_NUEVA_EPS]
         self._construir_pendientes(df_clean, df_obj, con_definitivo)
         return self._drop_internal_columns(df_clean)
 
@@ -605,6 +781,257 @@ class NuevaEpsProcessor(BaseProcessor):
             "revisar": 0 if revisar is None else len(revisar),
         }
 
+    @staticmethod
+    def _carpeta_objeciones(output_dir: str) -> str:
+        """output_dir/OBJECIONES (o output_dir si no se puede crear)."""
+        os.makedirs(output_dir, exist_ok=True)
+        obj_dir = os.path.join(output_dir, OBJECIONES_SUBDIR)
+        try:
+            os.makedirs(obj_dir, exist_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "No se pudo crear %s (%s); los archivos se guardan en %s",
+                obj_dir,
+                exc,
+                output_dir,
+            )
+            obj_dir = output_dir
+        return obj_dir
+
+    # ------------------------------------------------------------------
+    # Proceso en 2 pasos: intermedio para revision manual -> Objeciones
+    # ------------------------------------------------------------------
+    def preparar_revision(self, file_paths: list[str], output_dir: str) -> dict[str, Any]:
+        """Paso 1: valida, aparta las facturas conciliadas y deja el intermedio.
+
+        Las facturas con estado CONCILIADA o CONCILIADA_TRAS_UNIFICAR quedan
+        guardadas en el estado del proceso. Las demas van a
+        ``OBJECIONES/Intermedio_NUEVA_EPS_<ts>.xlsx`` para que Cartera las
+        corrija; ``completar_objeciones`` las suma y genera Objeciones.
+        Si no hay nada que revisar no se crea intermedio (``pausado`` = False).
+        """
+        identified = self.identify_files(file_paths)
+        ok, msgs = self.validate_files(identified)
+        if not ok:
+            raise IntermedioInvalidoError("; ".join(msgs))
+        data = self.extract_data(identified)
+        if data.get("glosas_servicio") is None or data["glosas_servicio"].empty:
+            raise IntermedioInvalidoError("El archivo de glosas por servicio no tiene filas.")
+
+        df_clean, df_val, _items = self._validar(data)
+        estado_por_fac = dict(
+            zip(df_val["numero_factura"], df_val["estado"], strict=True)
+        )
+        claves = df_clean["numero_factura"].map(lambda f: str(f or "").strip().upper())
+        mask_ok = claves.map(lambda k: estado_por_fac.get(k, "") in ESTADOS_CONCILIADOS)
+        conciliadas = df_clean[mask_ok].reset_index(drop=True)
+        revisar = df_clean[~mask_ok].reset_index(drop=True)
+
+        obj_dir = self._carpeta_objeciones(output_dir)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        intermedio_path = None
+        if not revisar.empty:
+            intermedio_path = self._guardar_intermedio(revisar, df_val, obj_dir, ts)
+
+        estado = {
+            "version": _VERSION_ESTADO,
+            "eps": "NUEVA_EPS",
+            "creado": datetime.now().isoformat(timespec="seconds"),
+            "output_dir": os.path.abspath(output_dir),
+            "intermedio": os.path.basename(intermedio_path) if intermedio_path else None,
+            "columnas": list(df_clean.columns),
+            "conciliadas": _df_a_registros(conciliadas),
+            "validacion": _df_a_registros(df_val),
+            "fechas_notificacion": self._fechas_notificacion_por_factura(data.get("radicacion")),
+            "procesado": False,
+        }
+        estado_path = os.path.join(obj_dir, f"{ESTADO_PREFIX}{ts}.json")
+        _escribir_json_atomico(estado_path, estado)
+        return {
+            "estado_path": estado_path,
+            "intermedio_path": intermedio_path,
+            "pausado": intermedio_path is not None,
+            "facturas_conciliadas": int(conciliadas["numero_factura"].nunique())
+            if not conciliadas.empty
+            else 0,
+            "facturas_revisar": int(revisar["numero_factura"].nunique()) if not revisar.empty else 0,
+            "filas_revisar": len(revisar),
+        }
+
+    def _guardar_intermedio(
+        self, revisar: pd.DataFrame, df_val: pd.DataFrame, obj_dir: str, ts: str
+    ) -> str:
+        """Escribe el intermedio: columnas editables + referencia (REF_*) + resto."""
+        val_col = "valor_glosa" if "valor_glosa" in revisar.columns else "valor_glosado"
+        info = {
+            str(r["numero_factura"]): r
+            for r in df_val.to_dict("records")
+        }
+        claves = revisar["numero_factura"].map(lambda f: str(f or "").strip().upper())
+
+        def _ref(campo: str) -> list[Any]:
+            return [info.get(k, {}).get(campo) for k in claves]
+
+        salida = pd.DataFrame(index=revisar.index)
+        editables = [c for c in _COLUMNAS_EDITABLES if c in revisar.columns]
+        for col in editables:
+            salida[col] = revisar[col]
+        # Valor como numero para que se pueda editar y sumar en Excel.
+        salida[val_col] = revisar["_val_num"].astype(float)
+        salida[f"{REF_PREFIX}estado_factura"] = _ref("estado")
+        salida[f"{REF_PREFIX}suma_items_factura"] = _ref("suma_items_final")
+        salida[f"{REF_PREFIX}valor_objecion_radicacion"] = _ref("valor_objecion_radicacion")
+        salida[f"{REF_PREFIX}diferencia"] = [
+            None if (s is None or v is None or pd.isna(v)) else round(float(s) - float(v), 2)
+            for s, v in zip(
+                salida[f"{REF_PREFIX}suma_items_factura"],
+                salida[f"{REF_PREFIX}valor_objecion_radicacion"],
+                strict=True,
+            )
+        ]
+        for col in revisar.columns:
+            if col not in salida.columns and col != "_val_num":
+                salida[col] = revisar[col]
+
+        path = os.path.join(obj_dir, f"{INTERMEDIO_PREFIX}{ts}.xlsx")
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            salida.to_excel(writer, sheet_name=HOJA_INTERMEDIO, index=False)
+            pd.DataFrame(
+                {
+                    "Instrucciones": [
+                        "Hoja 'Revisar': facturas que NO quedaron CONCILIADA / CONCILIADA_TRAS_UNIFICAR.",
+                        "Corrige las columnas en verde (factura, codigos, valor, nota).",
+                        "Borra las filas que no deben ir a Objeciones; las que queden se suman.",
+                        "Las columnas grises REF_* son solo de referencia: se ignoran.",
+                        "No cambies los nombres de las columnas ni el nombre de la hoja.",
+                        "Guarda, CIERRA el archivo y pulsa 'Continuar proceso' en Glosaap.",
+                    ]
+                }
+            ).to_excel(writer, sheet_name="Instrucciones", index=False)
+            ws = writer.book[HOJA_INTERMEDIO]
+            verde = PatternFill(start_color="2E7D32", end_color="2E7D32", fill_type="solid")
+            gris = PatternFill(start_color="757575", end_color="757575", fill_type="solid")
+            azul = PatternFill(start_color="188DCC", end_color="188DCC", fill_type="solid")
+            for idx, col in enumerate(salida.columns, start=1):
+                celda = ws.cell(row=1, column=idx)
+                celda.font = Font(bold=True, color="FFFFFF", size=10)
+                celda.fill = (
+                    verde if col in editables else gris if str(col).startswith(REF_PREFIX) else azul
+                )
+                ws.column_dimensions[get_column_letter(idx)].width = min(
+                    max(len(str(col)) + 2, 14), 45
+                )
+            ws.freeze_panes = "B2"
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(salida.columns))}{len(salida) + 1}"
+            writer.book["Instrucciones"].column_dimensions["A"].width = 95
+        return path
+
+    def _leer_intermedio(self, path: str, columnas: list[str]) -> pd.DataFrame:
+        """Lee el intermedio corregido; falla claro si sigue abierto o esta mal."""
+        carpeta, nombre = os.path.split(path)
+        if not os.path.exists(path):
+            raise IntermedioInvalidoError(f"No se encontró el archivo intermedio: {path}")
+        bloqueos = {os.path.join(carpeta, f"~${nombre}"), os.path.join(carpeta, f"~${nombre[2:]}")}
+        activos = [b for b in bloqueos if os.path.exists(b)]
+        if activos:
+            raise IntermedioBloqueadoError(
+                f"El archivo {nombre} está abierto. Guárdalo, ciérralo y vuelve a intentar "
+                f"(si ya está cerrado, borra {os.path.basename(activos[0])} en esa carpeta)."
+            )
+        try:
+            with open(path, "r+b"):
+                pass
+        except PermissionError as exc:
+            raise IntermedioBloqueadoError(
+                f"El archivo {nombre} está abierto o bloqueado. Ciérralo y vuelve a intentar."
+            ) from exc
+        try:
+            df = pd.read_excel(path, sheet_name=HOJA_INTERMEDIO, dtype=object, keep_default_na=False)
+        except ValueError as exc:
+            raise IntermedioInvalidoError(
+                f"El archivo {nombre} no tiene la hoja '{HOJA_INTERMEDIO}'."
+            ) from exc
+
+        df.columns = [str(c).strip() for c in df.columns]
+        df = df[[c for c in df.columns if not c.startswith(REF_PREFIX)]]
+        val_col = "valor_glosa" if "valor_glosa" in columnas else "valor_glosado"
+        faltan = [c for c in ("numero_factura", "codigo_glosa", val_col) if c not in df.columns]
+        if faltan:
+            raise IntermedioInvalidoError(
+                f"Al archivo {nombre} le faltan columnas: {', '.join(faltan)}."
+            )
+
+        if df.empty:
+            return pd.DataFrame(columns=columnas)
+        numeros = df[val_col].tolist()
+        texto = df.drop(columns=[val_col]).apply(lambda s: s.map(_celda_a_texto))
+        texto[val_col] = [_celda_a_texto(v) for v in numeros]
+        texto["_val_num"] = [self._obtener_valor_numerico(v) for v in numeros]
+        no_vacias = texto.drop(columns=["_val_num"]).apply(lambda r: any(r), axis=1)
+        texto = texto[no_vacias]
+        sin_factura = [int(i) + 2 for i in texto.index[texto["numero_factura"] == ""]]
+        if sin_factura:
+            raise IntermedioInvalidoError(
+                f"En {nombre} hay filas sin numero_factura (filas Excel: "
+                f"{', '.join(map(str, sin_factura[:20]))})."
+            )
+        for col in columnas:
+            if col not in texto.columns:
+                texto[col] = ""
+        return texto.reset_index(drop=True)
+
+    def completar_objeciones(self, estado_path: str) -> list[str]:
+        """Paso 2: suma conciliadas + intermedio corregido y genera Objeciones."""
+        estado = _leer_estado(estado_path)
+        if estado.get("procesado"):
+            raise IntermedioInvalidoError(
+                "Este proceso ya se completó; descarga de nuevo para generar otro."
+            )
+        columnas = list(estado.get("columnas") or [])
+        partes = []
+        conciliadas = pd.DataFrame(estado.get("conciliadas") or [], columns=columnas)
+        if not conciliadas.empty:
+            partes.append(conciliadas)
+        if estado.get("intermedio"):
+            # Solo el nombre: el intermedio siempre va junto al estado.
+            intermedio = os.path.join(
+                os.path.dirname(estado_path), os.path.basename(str(estado["intermedio"]))
+            )
+            partes.append(self._leer_intermedio(intermedio, columnas))
+        partes = [p for p in partes if not p.empty]
+        if not partes:
+            raise IntermedioInvalidoError("No quedan glosas para generar Objeciones.")
+
+        df_all = pd.concat(partes, ignore_index=True)
+        df_all["_val_num"] = pd.to_numeric(df_all["_val_num"], errors="coerce").fillna(0.0)
+        for col in df_all.columns:
+            if col != "_val_num":
+                df_all[col] = df_all[col].map(_celda_a_texto)
+
+        if self.homologador_path:
+            self.load_homologador()
+        sql_items = self._fetch_sql_items_map(self._facturas_unicas(df_all))
+        self._last_validacion_df = pd.DataFrame(estado.get("validacion") or [])
+        df_out = self._armar_objeciones(
+            df_all, dict(estado.get("fechas_notificacion") or {}), sql_items
+        )
+
+        output_dir = estado.get("output_dir") or ""
+        if not os.path.isdir(output_dir):
+            carpeta = os.path.dirname(os.path.abspath(estado_path))
+            output_dir = (
+                os.path.dirname(carpeta)
+                if os.path.basename(carpeta) == OBJECIONES_SUBDIR
+                else carpeta
+            )
+        saved = self.save_results(df_out, output_dir)
+
+        estado["procesado"] = True
+        estado["procesado_en"] = datetime.now().isoformat(timespec="seconds")
+        estado["archivos"] = [os.path.basename(p) for p in saved]
+        _escribir_json_atomico(estado_path, estado)
+        return saved
+
     def save_results(
         self,
         df: pd.DataFrame,
@@ -627,17 +1054,7 @@ class NuevaEpsProcessor(BaseProcessor):
         saved.append(consolidado_path)
 
         if self._last_objeciones_df is not None and not self._last_objeciones_df.empty:
-            obj_dir = os.path.join(output_dir, OBJECIONES_SUBDIR)
-            try:
-                os.makedirs(obj_dir, exist_ok=True)
-            except OSError as exc:
-                logger.warning(
-                    "No se pudo crear %s (%s); Objeciones se guarda en %s",
-                    obj_dir,
-                    exc,
-                    output_dir,
-                )
-                obj_dir = output_dir
+            obj_dir = self._carpeta_objeciones(output_dir)
             obj_path = os.path.join(obj_dir, f"Objeciones_NUEVA_EPS_{ts}.xlsx")
             wb = openpyxl.Workbook()
             ws = wb.active

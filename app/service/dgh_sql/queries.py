@@ -250,6 +250,18 @@ def _build_factura_items_sql(join_clause: str) -> str:
     )
 
 
+def _build_estado_cartera_sql(cantidad: int) -> str:
+    """Estado de cartera (CXCESTCAR) de facturas confirmadas, por numero de documento."""
+    marcadores = ", ".join("?" * cantidad)
+    return (
+        "SELECT cxc.CXCDOCUME AS NumeroFactura, cxc.CXCESTCAR AS CodigoEstado "
+        "FROM CRNCXC cxc WITH (NOLOCK) "
+        "WHERE cxc.CXCTIPO = 1 AND cxc.CXCESTADO = 1 "
+        f"AND cxc.CXCDOCUME IN ({marcadores}) "
+        "ORDER BY cxc.OID DESC"
+    )
+
+
 def _build_pendientes_total_sql(ent_clause: str) -> str:
     return f"""
             SELECT

@@ -11,6 +11,10 @@ import flet as ft
 from app.service.credential_manager import CredentialManager
 from app.ui.components.alert_dialog import AlertDialog
 
+# Carpeta de Nueva EPS en la red y respaldo local si no hay acceso a MINERVA.
+NUEVA_EPS_DIR_RED = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB\NUEVA_EPS"
+NUEVA_EPS_DIR_LOCAL = os.path.join(os.path.expanduser("~"), "Desktop", "descargas_nueva_eps")
+
 
 class WebDownloadView:
     """Vista de descarga automática desde portales EPS"""
@@ -628,6 +632,19 @@ class WebDownloadView:
             style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
         )
 
+        self.nueva_eps_continuar_btn = ft.OutlinedButton(
+            "Continuar proceso (Objeciones)",
+            icon=ft.Icons.PLAY_ARROW,
+            on_click=self.continuar_nueva_eps,
+            height=45,
+            width=280,
+            tooltip=(
+                "Después de corregir y cerrar el archivo Intermedio_NUEVA_EPS, "
+                "genera el archivo de Objeciones"
+            ),
+            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+        )
+
         self.nueva_eps_form = ft.Container(
             content=ft.Column([
                 ft.Text(
@@ -658,6 +675,7 @@ class WebDownloadView:
                 self.nueva_eps_forget_btn,
                 ft.Container(height=15),
                 self.nueva_eps_btn,
+                self.nueva_eps_continuar_btn,
                 ft.Container(height=10),
                 self.nueva_eps_status,
             ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12),
@@ -1027,6 +1045,73 @@ class WebDownloadView:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @staticmethod
+    def _mensaje_objeciones_nueva_eps(proc, saved) -> str:
+        """'Generados: ... | Pendientes: ...' para el estado de Nueva EPS."""
+        names = ", ".join(os.path.basename(s) for s in saved)
+        pend = proc.resumen_pendientes()
+        avisos = []
+        if pend["sin_homologar"]:
+            avisos.append(
+                f"{pend['codigos_servicio_sin_homologar']} código(s) de servicio "
+                f"sin homologar ({pend['sin_homologar']} filas, "
+                f"{pend['sin_codigo_dgh']} sin SLNSERPRO)"
+            )
+        if pend["revisar"]:
+            avisos.append(f"{pend['revisar']} fila(s) con CRNCONOBJ = REVISAR")
+        pendientes_txt = (
+            " | Pendientes: " + "; ".join(avisos) + " (ver Pendientes_NUEVA_EPS)" if avisos else ""
+        )
+        return f"Generados: {names}{pendientes_txt}"
+
+    def continuar_nueva_eps(self, e):
+        """Paso 2: toma el intermedio corregido y genera Objeciones."""
+        self.nueva_eps_continuar_btn.disabled = True
+        self.nueva_eps_btn.disabled = True
+        self.update_nueva_eps_status("Buscando el archivo intermedio pendiente...")
+
+        def worker():
+            try:
+                from app.service.processors import NuevaEpsProcessor
+                from app.service.processors.nueva_eps_processor import (
+                    IntermedioBloqueadoError,
+                    IntermedioInvalidoError,
+                    buscar_estado_pendiente,
+                )
+
+                estado_path = None
+                for carpeta in (NUEVA_EPS_DIR_RED, NUEVA_EPS_DIR_LOCAL):
+                    if os.path.isdir(carpeta):
+                        estado_path = buscar_estado_pendiente(carpeta)
+                        if estado_path:
+                            break
+                if not estado_path:
+                    self.update_nueva_eps_status(
+                        "No hay ningún archivo intermedio pendiente. Primero descarga con "
+                        "'Iniciar Descarga'."
+                    )
+                    return
+                self.update_nueva_eps_status(
+                    "Leyendo el intermedio corregido, cruzando SQL y generando Objeciones..."
+                )
+                proc = NuevaEpsProcessor()
+                try:
+                    saved = proc.completar_objeciones(estado_path)
+                except (IntermedioBloqueadoError, IntermedioInvalidoError) as err:
+                    self.update_nueva_eps_status(str(err))
+                    return
+                self.update_nueva_eps_status(
+                    f"PASO 2 LISTO | {self._mensaje_objeciones_nueva_eps(proc, saved)}"
+                )
+            except Exception as ex:
+                self.update_nueva_eps_status(f"Error: {ex}")
+            finally:
+                self.nueva_eps_continuar_btn.disabled = False
+                self.nueva_eps_btn.disabled = False
+                self.page.update()
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def download_nueva_eps(self, e):
         """Descarga reportes de Nueva EPS (SABI) y unifica en un solo .xlsx."""
         if not all([
@@ -1073,13 +1158,11 @@ class WebDownloadView:
             try:
                 from app.service.web_scraper import NuevaEpsScraper
 
-                download_dir = r"\\MINERVA\Cartera\GLOSAAP\RESULTADO DE GLOSA WEB\NUEVA_EPS"
+                download_dir = NUEVA_EPS_DIR_RED
                 try:
                     os.makedirs(download_dir, exist_ok=True)
                 except Exception:
-                    download_dir = os.path.join(
-                        os.path.expanduser("~"), "Desktop", "descargas_nueva_eps"
-                    )
+                    download_dir = NUEVA_EPS_DIR_LOCAL
                     os.makedirs(download_dir, exist_ok=True)
                     self.update_nueva_eps_status(
                         f"Sin acceso a red, guardando en: {download_dir}"
@@ -1113,30 +1196,21 @@ class WebDownloadView:
                         for p in [unified_files.get(k)]
                         if p
                     ]
-                    df_proc, _ok_msgs, _err_msgs = proc.process(input_list)
-                    if df_proc is not None and not df_proc.empty:
-                        saved = proc.save_results(df_proc, download_dir)
-                        names = ", ".join(os.path.basename(s) for s in saved)
-                        pend = proc.resumen_pendientes()
-                        avisos = []
-                        if pend["sin_homologar"]:
-                            avisos.append(
-                                f"{pend['codigos_servicio_sin_homologar']} código(s) de servicio "
-                                f"sin homologar ({pend['sin_homologar']} filas, "
-                                f"{pend['sin_codigo_dgh']} sin SLNSERPRO)"
-                            )
-                        if pend["revisar"]:
-                            avisos.append(f"{pend['revisar']} fila(s) con CRNCONOBJ = REVISAR")
-                        pendientes_txt = (
-                            " | Pendientes: " + "; ".join(avisos) + " (ver Pendientes_NUEVA_EPS)"
-                            if avisos
-                            else ""
-                        )
+                    # Paso 1: las facturas no conciliadas van al intermedio y se para.
+                    res = proc.preparar_revision(input_list, download_dir)
+                    if res["pausado"]:
                         self.update_nueva_eps_status(
-                            f"{result['message']} | Generados: {names}{pendientes_txt}"
+                            f"{result['message']} | PASO 1 LISTO: {res['facturas_revisar']} "
+                            f"factura(s) ({res['filas_revisar']} filas) para revisar en "
+                            f"OBJECIONES\\{os.path.basename(res['intermedio_path'])}; "
+                            f"{res['facturas_conciliadas']} conciliada(s) apartadas. "
+                            "Corrige, guarda y CIERRA el archivo; luego pulsa 'Continuar proceso'."
                         )
                     else:
-                        self.update_nueva_eps_status(f"{result['message']}")
+                        saved = proc.completar_objeciones(res["estado_path"])
+                        self.update_nueva_eps_status(
+                            f"{result['message']} | {self._mensaje_objeciones_nueva_eps(proc, saved)}"
+                        )
                 else:
                     self.update_nueva_eps_status(f"{result['message']}")
             except Exception as ex:

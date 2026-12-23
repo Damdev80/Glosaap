@@ -7,13 +7,26 @@ from pathlib import Path
 import openpyxl
 import pandas as pd
 
-from app.service.processors.nueva_eps_processor import NuevaEpsProcessor
-from app.service.processors.previsora_processor import OBJECIONES_COLUMNS
+from app.service.processors.nueva_eps_processor import (
+    OBJECIONES_COLUMNS_NUEVA_EPS,
+    NuevaEpsProcessor,
+)
 
 
 class _FakeSqlProvider:
-    def __init__(self, items_by_doc: dict[str, list[dict]]):
+    def __init__(self, items_by_doc: dict[str, list[dict]], estados: dict[str, int] | None = None):
         self.items_by_doc = items_by_doc
+        self.estados = estados
+        self.consultas_estado: list[list[str]] = []
+
+    def __getattr__(self, name):
+        # Sin `estados` el fake se comporta como un provider sin fetch_estado_cartera.
+        if name == "fetch_estado_cartera" and self.__dict__.get("estados") is not None:
+            def _fetch(facturas):
+                self.consultas_estado.append(list(facturas))
+                return dict(self.estados)
+            return _fetch
+        raise AttributeError(name)
 
     def test_connection(self):
         return {"ok": True}
@@ -132,6 +145,8 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
         }
     )
 
+    # Estado de cartera DGH: 3 = Objetada, 99 = codigo desconocido; FC803626 no esta.
+    fake_sql.estados = {"FC0000798676": 3, "FC0000803625": 99}
     proc = NuevaEpsProcessor(homologador_path=str(homo_path), sql_provider=fake_sql)
     df_out, ok_msgs, err_msgs = proc.process([str(gs_path), str(rad_path)])
 
@@ -170,7 +185,7 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
 
     wb = openpyxl.load_workbook(obj_files[0])
     ws = wb["Objeciones"]
-    esperadas = list(OBJECIONES_COLUMNS)
+    esperadas = list(OBJECIONES_COLUMNS_NUEVA_EPS)
     assert [ws.cell(1, c).value for c in range(1, ws.max_column + 1)] == esperadas
     assert ws.max_row == 4
     filas = {
@@ -200,6 +215,13 @@ def test_nueva_eps_validacion_unifica_duplicados_y_cascada_sql(tmp_path: Path):
     assert sorted(v["CDCONSEC"] for v in filas.values()) == [1, 2, 3]
     # CROFECOBJ = fecha_notificacion del reporte de radicacion (no la fecha de respuesta).
     assert r1["CROFECOBJ"] == "20/09/2026"
+    # ESTADO_CARTERA va justo despues de CRNCXC y dice el nombre del estado.
+    assert esperadas.index("ESTADO_CARTERA") == esperadas.index("CRNCXC") + 1
+    assert r1["ESTADO_CARTERA"] == "Objetada"
+    assert filas["FC0000803625"]["ESTADO_CARTERA"] == "Otro / Sin definir"
+    assert filas["FC0000803626"]["ESTADO_CARTERA"] == "No encontrada en DGH"
+    # Una sola consulta de estado con las facturas unicas.
+    assert fake_sql.consultas_estado == [["FC0000798676", "FC0000803625", "FC0000803626"]]
     assert filas["FC0000803625"]["CROFECOBJ"] == "21/09/2026"
     assert filas["FC0000803626"]["CROFECOBJ"] in (None, "")
 
@@ -285,7 +307,7 @@ def test_pendientes_sin_homologar_y_revisar(tmp_path: Path):
     assert rev["Codigos_fuera_de_tabla"] == "XX9999"
     # Fila_Objeciones apunta a la fila real del Excel de Objeciones.
     obj = openpyxl.load_workbook([p for p in saved if "Objeciones_NUEVA_EPS_" in p][0])["Objeciones"]
-    col = OBJECIONES_COLUMNS.index("CRNCONOBJ") + 1
+    col = OBJECIONES_COLUMNS_NUEVA_EPS.index("CRNCONOBJ") + 1
     assert obj.cell(int(rev["Fila_Objeciones"]), col).value == "REVISAR"
 
 

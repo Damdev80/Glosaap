@@ -6,6 +6,19 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.18.0] - 2026-12-23
+
+### ✨ Nuevas Características
+- **Nueva EPS en 2 pasos**: el proceso se detiene antes de armar las Objeciones.
+  - **Paso 1 (Iniciar Descarga)**: las facturas `CONCILIADA` y `CONCILIADA_TRAS_UNIFICAR` quedan apartadas. Las demás van a `OBJECIONES\Intermedio_NUEVA_EPS_<ts>.xlsx` (hoja `Revisar`). Las columnas en verde se pueden editar; las grises `REF_*` muestran el estado, la suma de ítems, el valor de la radicación y la diferencia.
+  - **Paso 2 (botón "Continuar proceso (Objeciones)")**: lee el intermedio corregido, le suma las conciliadas y hace la homologación y el cruce SQL sobre todo. Luego genera el Consolidado, las Objeciones y los Pendientes. Las filas borradas en el intermedio no pasan.
+  - El avance se guarda en disco (`.estado_NUEVA_EPS_<ts>.json`), así que se puede continuar aunque se haya cerrado Glosaap o desde otro PC. Cada proceso se completa una sola vez.
+  - Si el intermedio sigue abierto en Excel, avisa que hay que cerrarlo.
+  - Si no hay nada que revisar, genera las Objeciones directamente.
+- **ESTADO_CARTERA en Objeciones de Nueva EPS**: nueva columna al lado de `CRNCXC` con el estado de cartera de la factura en DGH (`CRNCXC.CXCESTCAR`: Radicada, Objetada, Aceptada, …). Es solo informativa. Si la factura no está en DGH dice "No encontrada en DGH"; si no hay conexión, "Sin conexión SQL".
+
+---
+
 ## [0.17.7] - 2026-12-22
 
 ### ✨ Nuevas Características
