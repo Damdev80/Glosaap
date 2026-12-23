@@ -247,3 +247,24 @@ def test_provider_estado_cartera_lotes_y_parametros(monkeypatch):
     assert "FC0000000007" not in estados
     assert len(estados) == 1199
     driver.connect.return_value.close.assert_called_once()
+
+
+def test_ui_abre_intermedio_y_carpeta_objeciones(monkeypatch, tmp_path: Path):
+    import app.ui.app as ui_app
+    from app.ui.views.web_download_view import WebDownloadView
+
+    abiertos = []
+    monkeypatch.setattr(ui_app, "_open_file_default", lambda p: abiertos.append(("archivo", p)))
+    monkeypatch.setattr(ui_app, "_open_folder_in_explorer", lambda p: abiertos.append(("carpeta", p)))
+
+    obj_dir = tmp_path / "NUEVA_EPS" / "OBJECIONES"
+    saved = [str(tmp_path / "NUEVA_EPS" / "NUEVA_EPS_consolidado_1.xlsx"),
+             str(obj_dir / "Objeciones_NUEVA_EPS_1.xlsx")]
+    WebDownloadView._mostrar_nueva_eps(str(obj_dir / "Intermedio_NUEVA_EPS_1.xlsx"))
+    WebDownloadView._mostrar_nueva_eps(WebDownloadView._carpeta_objeciones_de(saved), es_carpeta=True)
+    WebDownloadView._mostrar_nueva_eps(None)
+
+    assert abiertos == [
+        ("archivo", str(obj_dir / "Intermedio_NUEVA_EPS_1.xlsx")),
+        ("carpeta", str(obj_dir)),
+    ]

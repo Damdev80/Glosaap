@@ -1046,6 +1046,27 @@ class WebDownloadView:
         threading.Thread(target=worker, daemon=True).start()
 
     @staticmethod
+    def _mostrar_nueva_eps(path: str | None, es_carpeta: bool = False) -> None:
+        """Abre el archivo (Excel) o la carpeta para que el usuario lo vea."""
+        if not path:
+            return
+        try:
+            # Import diferido: app.ui.app importa esta vista.
+            from app.ui.app import _open_file_default, _open_folder_in_explorer
+
+            if es_carpeta:
+                _open_folder_in_explorer(path)
+            else:
+                _open_file_default(path)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _carpeta_objeciones_de(saved) -> str | None:
+        obj = next((p for p in saved if "Objeciones_NUEVA_EPS_" in os.path.basename(p)), None)
+        return os.path.dirname(obj or (saved[0] if saved else "")) or None
+
+    @staticmethod
     def _mensaje_objeciones_nueva_eps(proc, saved) -> str:
         """'Generados: ... | Pendientes: ...' para el estado de Nueva EPS."""
         names = ", ".join(os.path.basename(s) for s in saved)
@@ -1103,6 +1124,7 @@ class WebDownloadView:
                 self.update_nueva_eps_status(
                     f"PASO 2 LISTO | {self._mensaje_objeciones_nueva_eps(proc, saved)}"
                 )
+                self._mostrar_nueva_eps(self._carpeta_objeciones_de(saved), es_carpeta=True)
             except Exception as ex:
                 self.update_nueva_eps_status(f"Error: {ex}")
             finally:
@@ -1206,10 +1228,15 @@ class WebDownloadView:
                             f"{res['facturas_conciliadas']} conciliada(s) apartadas. "
                             "Corrige, guarda y CIERRA el archivo; luego pulsa 'Continuar proceso'."
                         )
+                        # Se abre el intermedio en Excel para que Dayana lo revise.
+                        self._mostrar_nueva_eps(res["intermedio_path"])
                     else:
                         saved = proc.completar_objeciones(res["estado_path"])
                         self.update_nueva_eps_status(
                             f"{result['message']} | {self._mensaje_objeciones_nueva_eps(proc, saved)}"
+                        )
+                        self._mostrar_nueva_eps(
+                            self._carpeta_objeciones_de(saved), es_carpeta=True
                         )
                 else:
                     self.update_nueva_eps_status(f"{result['message']}")

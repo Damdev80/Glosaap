@@ -6,6 +6,13 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.18.1] - 2026-12-23
+
+### 🐛 Correcciones
+- **Nueva EPS muestra los archivos**: al terminar el paso 1 se abre el `Intermedio_NUEVA_EPS` en Excel para revisarlo; al terminar el paso 2 (o si no hubo nada que revisar) se abre la carpeta `OBJECIONES` con las Objeciones y los Pendientes. Antes solo se indicaba la ruta.
+
+---
+
 ## [0.18.0] - 2026-12-23
 
 ### ✨ Nuevas Características
