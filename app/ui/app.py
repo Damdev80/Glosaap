@@ -1544,13 +1544,17 @@ def main(page: ft.Page):
     login_view.container.bottom = 0
 
     main_content_stack = ft.Stack(_anchored_stack_views, expand=True)
+    # Aviso discreto de nueva versión (lo llena UpdateDialog.present_release).
+    update_banner_host = ft.Container(visible=False)
 
     # Shell persistente con Sidebar que nunca desaparece y 100vh reales
     main_shell = ft.Container(
         content=ft.Row([
             sidebar.container,
             ft.Container(
-                content=main_content_stack,
+                content=ft.Column(
+                    [update_banner_host, main_content_stack], spacing=0, expand=True
+                ),
                 expand=True,
                 bgcolor=ft.Colors.SURFACE,
             ),
@@ -1766,6 +1770,7 @@ def main(page: ft.Page):
         current_version=APP_VERSION,
         github_repo=GITHUB_REPO,
         check_interval_hours=check_interval_hours,
+        banner_host=update_banner_host,
     )
     update_holder["checker"] = update_checker
 

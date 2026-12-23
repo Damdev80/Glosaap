@@ -6,6 +6,24 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.19.0] - 2026-12-23
+
+### ✨ Nuevas Características
+- **Nueva interfaz, fase 1 (app de escritorio)**
+  - **Sistema de diseño** (`app/ui/design/`): tokens de color, tipografía y espaciado, y componentes comunes. Incluye encabezado de pantalla, tarjetas, secciones, botones, campos, badges, banners, notificaciones, stepper y panel de progreso. Se ve igual en modo claro y oscuro.
+  - **Descarga Web rediseñada**:
+    - La selección de portal usa tarjetas con un indicador de "Credenciales guardadas".
+    - Cada portal se muestra en dos columnas: a la izquierda el formulario por secciones (Credenciales, Periodo, Opciones); a la derecha el **panel de progreso**.
+    - El panel trae pasos marcados (en curso, listo, error, esperando revisión) y el tramo actual. También muestra avisos, los archivos generados con "Abrir" / "Abrir carpeta" y un registro legible con hora y color por tipo de mensaje.
+    - En Nueva EPS, el paso "Revisión manual" queda en espera con un aviso y el botón "Continuar proceso". Si al entrar hay un intermedio pendiente, se avisa arriba con "Abrir" y "Continuar".
+  - **Actualizaciones**:
+    - La versión nueva se avisa con un **banner discreto** arriba del contenido ("Actualizar", "Ver novedades", "Recordarme mañana"), en vez de un diálogo que bloquea al iniciar.
+    - El diálogo nuevo muestra la versión actual → nueva, el tamaño, la fecha y las novedades completas con scroll. La descarga indica MB, %, velocidad y tiempo restante, con un error claro y "Reintentar".
+    - La búsqueda manual muestra una notificación ("Estás al día").
+  - `scripts/preview_ui.py` y `scripts/capture_preview.ps1` abren cada pantalla con datos de ejemplo para revisarla.
+
+---
+
 ## [0.18.1] - 2026-12-23
 
 ### 🐛 Correcciones

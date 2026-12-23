@@ -17,6 +17,8 @@ import flet as ft
 
 from app.config.settings import logger
 from app.service.update_service import ReleaseInfo, UpdateCheckError, UpdateDownloadError, UpdateService
+from app.ui.design import components as c
+from app.ui.design import tokens as tk
 
 # ==================== ESTADO PERSISTENTE (Fase 3) ====================
 
@@ -148,15 +150,17 @@ def mark_check_now() -> dict:
 
 class UpdateDialog:
     """
-    Diálogo de actualización que sigue el estilo visual de Glosaap.
+    Avisos de actualización de Glosaap.
 
-    Uso:
-        dialog = UpdateDialog(page, current_version="1.0.0")
-        dialog.check_for_updates()  # Verifica en segundo plano
-        # O para verificación manual:
-        dialog.show_checking()
-        dialog.check_and_show()
+    - Hay versión nueva (chequeo automático): banner discreto arriba del
+      contenido (si la app registró ``banner_host``); si no, el diálogo.
+    - "Ver novedades" / "Actualizar": diálogo con novedades legibles,
+      barra de descarga (MB, % y velocidad) y estados claros.
+    - Chequeo manual: notificación breve ("Estás al día" o el error).
     """
+
+    # Contenedor del shell donde va el banner (lo asigna app.py vía UpdateChecker).
+    banner_host: ft.Container | None = None
 
     def __init__(
         self,
@@ -164,32 +168,27 @@ class UpdateDialog:
         current_version: str,
         github_repo: str = "Damdev80/Glosaap",
         on_update_complete: Callable | None = None,
-        auto_check: bool = True
+        auto_check: bool = True,
+        banner_host: ft.Container | None = None,
     ):
-        """
-        Inicializa el diálogo de actualización.
-
-        Args:
-            page: Página de Flet
-            current_version: Versión actual de la aplicación
-            github_repo: Repositorio de GitHub
-            on_update_complete: Callback cuando se va a iniciar la actualización
-            auto_check: Si es True, verifica automáticamente al inicio
-        """
         self.page = page
         self.current_version = current_version
         self.github_repo = github_repo
         self.on_update_complete = on_update_complete
+        if banner_host is not None:
+            self.banner_host = banner_host
 
         self.update_service = UpdateService(current_version, github_repo)
         self._dialog: ft.AlertDialog | None = None
         self._release_info: ReleaseInfo | None = None
         self._is_downloading = False
+        self._download_started_at = 0.0
 
-        # Componentes UI
+        # Componentes UI del diálogo
         self._progress_bar: ft.ProgressBar | None = None
         self._progress_text: ft.Text | None = None
-        self._download_btn: ft.ElevatedButton | None = None
+        self._progress_box: ft.Container | None = None
+        self._download_btn: ft.FilledButton | None = None
         self._cancel_btn: ft.TextButton | None = None
         self._skip_btn: ft.TextButton | None = None
         self._remind_btn: ft.TextButton | None = None
@@ -226,19 +225,21 @@ class UpdateDialog:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------------
+    # Verificación
+    # ------------------------------------------------------------------
     def check_for_updates_async(self, silent: bool = True):
         """
         Verifica actualizaciones en segundo plano.
 
         Args:
-            silent: Si es True, no muestra diálogo si no hay actualización.
+            silent: Si es True, no avisa si no hay actualización.
                 En modo silent se respetan skip_versions y remind_at;
                 en modo manual (silent=False) se muestra aunque esté omitida/pospuesta.
         """
         def worker():
             try:
                 release = self.update_service.check_for_updates()
-                # Persistir last_check en el mismo state file (intervalo real)
                 try:
                     mark_check_now()
                 except Exception:
@@ -257,12 +258,14 @@ class UpdateDialog:
                             pass
                     logger.info(f"Actualización disponible: {release.version}")
                     self._release_info = release
-                    self._run_on_ui(self._show_update_available, release)
+                    if silent:
+                        self._run_on_ui(self.present_release, release)
+                    else:
+                        self._run_on_ui(self._show_update_available, release)
                 elif not silent:
                     self._run_on_ui(self._show_no_updates)
             except UpdateCheckError as e:
                 logger.warning(f"Error verificando actualizaciones: {e}")
-                # Actualizar last_check también en error para no reintentar en bucle
                 try:
                     if silent:
                         mark_check_now()
@@ -278,46 +281,74 @@ class UpdateDialog:
         threading.Thread(target=worker, daemon=True).start()
 
     def check_and_show(self):
-        """Verifica actualizaciones y muestra resultado (no silencioso)"""
+        """Verificación manual: avisa el resultado (al día, error o novedades)."""
         self.show_checking()
         self.check_for_updates_async(silent=False)
 
     def show_checking(self):
-        """Muestra diálogo indicando que se está verificando"""
+        """Notificación breve mientras se consulta GitHub."""
         self._close_dialog()
+        c.toast(self.page, "Buscando actualizaciones...", "info")
 
-        content = ft.Column([
-            ft.ProgressRing(width=40, height=40, color=ft.Colors.PRIMARY),
-            ft.Container(height=16),
-            ft.Text(
-                "Verificando actualizaciones...",
-                size=14,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-                text_align=ft.TextAlign.CENTER
+    def present_release(self, release: ReleaseInfo):
+        """Aviso de versión nueva: banner si hay dónde ponerlo, si no el diálogo."""
+        if self.banner_host is not None:
+            self._show_banner(release)
+        else:
+            self._show_update_available(release)
+
+    # ------------------------------------------------------------------
+    # Banner
+    # ------------------------------------------------------------------
+    def _hide_banner(self):
+        if self.banner_host is not None:
+            self.banner_host.visible = False
+            self.banner_host.content = None
+            try:
+                self.page.update()
+            except Exception:
+                pass
+
+    def _show_banner(self, release: ReleaseInfo):
+        host = self.banner_host
+        if host is None:
+            return
+        self._release_info = release
+
+        def _ver(e):
+            self._hide_banner()
+            self._show_update_available(release)
+
+        def _actualizar(e):
+            self._hide_banner()
+            self._show_update_available(release)
+            self._start_download(release)
+
+        def _manana(e):
+            self._on_remind_tomorrow(e)
+            self._hide_banner()
+
+        host.content = ft.Container(
+            c.banner(
+                f"Nueva versión {release.version} disponible",
+                f"Tienes la {self.current_version}. La actualización tarda un par de minutos "
+                "y la app se reinicia sola.",
+                "info",
+                [
+                    c.ghost_button("Recordarme mañana", _manana),
+                    c.secondary_button("Ver novedades", _ver),
+                    c.primary_button("Actualizar", _actualizar, icon=ft.Icons.DOWNLOAD_ROUNDED),
+                ],
+                on_close=self._hide_banner,
             ),
-            ft.Text(
-                f"Versión actual: {self.current_version}",
-                size=12,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-                text_align=ft.TextAlign.CENTER
-            )
-        ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8)
-
-        self._dialog = ft.AlertDialog(
-            modal=True,
-            title=ft.Row([
-                ft.Icon(ft.Icons.SYSTEM_UPDATE, color=ft.Colors.PRIMARY, size=28),
-                ft.Text("Actualización", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ON_SURFACE)
-            ], spacing=10),
-            content=ft.Container(content=content, width=300, height=120),
-            shape=ft.RoundedRectangleBorder(radius=12),
-            bgcolor=ft.Colors.SURFACE
+            padding=ft.padding.only(left=tk.SPACE_XL, right=tk.SPACE_XL, top=tk.SPACE_MD),
         )
-
-        self.page.overlay.append(self._dialog)
-        self._dialog.open = True
+        host.visible = True
         self.page.update()
 
+    # ------------------------------------------------------------------
+    # Diálogo
+    # ------------------------------------------------------------------
     def _on_skip_version(self, e, release: ReleaseInfo):
         """Omite SOLO esta versión (persiste en skip_versions)."""
         try:
@@ -337,6 +368,7 @@ class UpdateDialog:
             except Exception:
                 pass
         self._close_dialog()
+        self._hide_banner()
 
     def _on_remind_tomorrow(self, e):
         """Pospone el aviso 24h (persiste remind_at)."""
@@ -352,158 +384,122 @@ class UpdateDialog:
                 pass
         self._close_dialog()
 
+    @staticmethod
+    def _limpiar_changelog(texto: str, limite: int = 6000) -> str:
+        """Quita el encabezado repetido de la versión y recorta textos enormes."""
+        lineas = [ln for ln in (texto or "").splitlines() if not ln.strip().startswith("## [")]
+        limpio = "\n".join(lineas).strip() or "Sin descripción disponible."
+        return limpio if len(limpio) <= limite else limpio[:limite].rstrip() + "\n\n…"
+
+    @staticmethod
+    def _fecha_release(release: ReleaseInfo) -> str:
+        try:
+            from datetime import datetime
+
+            return datetime.fromisoformat(release.published_at.replace("Z", "+00:00")).strftime("%d/%m/%Y")
+        except Exception:
+            return ""
+
     def _show_update_available(self, release: ReleaseInfo):
-        """Muestra diálogo con información de la actualización disponible"""
+        """Diálogo con versión, novedades y descarga."""
         self._close_dialog()
+        self._release_info = release
 
-        # Formatear changelog (limitar longitud y parsear markdown básico)
-        changelog = release.changelog
-        if len(changelog) > 500:
-            changelog = changelog[:500] + "..."
-
-        # Barra de progreso (oculta inicialmente)
         self._progress_bar = ft.ProgressBar(
-            width=350,
-            value=0,
-            color=ft.Colors.PRIMARY,
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-            visible=False
+            value=0, color=ft.Colors.PRIMARY, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+            bar_height=6, border_radius=3,
         )
-
-        self._progress_text = ft.Text(
-            "",
-            size=12,
-            color=ft.Colors.ON_SURFACE_VARIANT,
+        self._progress_text = ft.Text("", size=tk.TEXT_SM, color=ft.Colors.ON_SURFACE_VARIANT)
+        self._progress_box = ft.Container(
+            ft.Column([self._progress_bar, self._progress_text], spacing=tk.SPACE_SM),
             visible=False,
-            text_align=ft.TextAlign.CENTER
         )
 
-        # Botones Fase 3: omitir solo esta versión / posponer 24h (ft.Colors.*, sin hex)
-        self._skip_btn = ft.TextButton(
-            "Omitir esta versión",
-            on_click=lambda e: self._on_skip_version(e, release),
-            style=ft.ButtonStyle(color=ft.Colors.ON_SURFACE_VARIANT)
-        )
-        self._remind_btn = ft.TextButton(
-            "Recordarme mañana",
-            on_click=lambda e: self._on_remind_tomorrow(e),
-            style=ft.ButtonStyle(color=ft.Colors.ON_SURFACE_VARIANT)
+        self._skip_btn = c.ghost_button("Omitir esta versión", lambda e: self._on_skip_version(e, release))
+        self._remind_btn = c.ghost_button("Recordarme mañana", self._on_remind_tomorrow)
+        self._cancel_btn = c.ghost_button("Más tarde", lambda e: self._close_dialog())
+        self._download_btn = c.primary_button(
+            "Actualizar ahora", lambda e: self._start_download(release), icon=ft.Icons.DOWNLOAD_ROUNDED
         )
 
-        # Contenido del diálogo
-        content = ft.Column([
-            # Información de versión
-            ft.Container(
-                content=ft.Column([
-                    ft.Row([
-                        ft.Text("Nueva versión:", size=13, color=ft.Colors.ON_SURFACE_VARIANT),
-                        ft.Text(
-                            f"v{release.version}",
-                            size=13,
-                            weight=ft.FontWeight.BOLD,
-                            color=ft.Colors.GREEN
-                        )
-                    ], spacing=8),
-                    ft.Row([
-                        ft.Text("Versión actual:", size=13, color=ft.Colors.ON_SURFACE_VARIANT),
-                        ft.Text(
-                            f"v{self.current_version}",
-                            size=13,
-                            color=ft.Colors.ON_SURFACE_VARIANT
-                        )
-                    ], spacing=8),
-                    ft.Row([
-                        ft.Text("Tamaño:", size=13, color=ft.Colors.ON_SURFACE_VARIANT),
-                        ft.Text(
-                            f"{release.size_mb:.1f} MB",
-                            size=13,
-                            color=ft.Colors.ON_SURFACE_VARIANT
-                        )
-                    ], spacing=8),
-                ], spacing=6),
-                padding=12,
-                bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-                border_radius=8
-            ),
-
-            ft.Container(height=8),
-
-            # Changelog
-            ft.Text(
-                "Novedades:",
-                size=14,
-                weight=ft.FontWeight.W_500,
-                color=ft.Colors.ON_SURFACE
-            ),
-            ft.Container(
-                content=ft.Column([
+        fecha = self._fecha_release(release)
+        datos = [f"{release.size_mb:.1f} MB"] + ([f"Publicada el {fecha}"] if fecha else [])
+        cabecera = ft.Row(
+            [
+                c.badge(f"v{self.current_version}", "neutral"),
+                ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, size=16, color=ft.Colors.ON_SURFACE_VARIANT),
+                c.badge(f"v{release.version}", "success", ft.Icons.NEW_RELEASES_OUTLINED),
+                ft.Container(expand=True),
+                c.muted(" · ".join(datos), size=tk.TEXT_SM),
+            ],
+            spacing=tk.SPACE_SM,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        novedades = ft.Container(
+            content=ft.Column(
+                [
                     ft.Markdown(
-                        changelog,
+                        self._limpiar_changelog(release.changelog),
                         selectable=True,
                         extension_set=ft.MarkdownExtensionSet.GITHUB_WEB,
-                        on_tap_link=lambda e: self.page.launch_url(e.data) if e.data else None
+                        on_tap_link=lambda e: self.page.launch_url(e.data) if e.data else None,
                     )
-                ], scroll=ft.ScrollMode.AUTO),
-                height=150,
-                width=350,
-                padding=10,
-                bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-                border_radius=8,
-                border=ft.border.all(1, ft.Colors.OUTLINE_VARIANT)
+                ],
+                scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
-
-            ft.Container(height=4),
-
-            # Fase 3: acciones secundarias dentro del contenido (evita overflow de actions)
-            ft.Row(
-                [self._skip_btn, self._remind_btn],
-                alignment=ft.MainAxisAlignment.CENTER,
-                spacing=4,
-            ),
-
-            ft.Container(height=4),
-
-            # Progreso de descarga
-            self._progress_bar,
-            self._progress_text,
-
-        ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
-
-        # Botones
-        self._download_btn = ft.ElevatedButton(
-            "Actualizar ahora",
-            icon=ft.Icons.DOWNLOAD,
-            on_click=lambda e: self._start_download(release),
-            bgcolor=ft.Colors.PRIMARY,
-            color=ft.Colors.SURFACE,
-            style=ft.ButtonStyle(
-                shape=ft.RoundedRectangleBorder(radius=8),
-                padding=ft.padding.symmetric(horizontal=20, vertical=12)
-            )
+            height=280,
+            padding=tk.SPACE_LG,
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+            border_radius=tk.RADIUS_MD,
         )
 
-        self._cancel_btn = ft.TextButton(
-            "Más tarde",
-            on_click=lambda e: self._close_dialog(),
-            style=ft.ButtonStyle(color=ft.Colors.ON_SURFACE_VARIANT)
+        contenido = ft.Column(
+            [
+                cabecera,
+                ft.Text("Novedades", size=tk.TEXT_BASE, weight=ft.FontWeight.W_600),
+                novedades,
+                self._progress_box,
+            ],
+            spacing=tk.SPACE_MD,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
         self._dialog = ft.AlertDialog(
             modal=True,
-            title=ft.Row([
-                ft.Icon(ft.Icons.ROCKET_LAUNCH, color=ft.Colors.GREEN, size=28),
-                ft.Text(
-                    "¡Actualización disponible!",
-                    size=18,
-                    weight=ft.FontWeight.BOLD,
-                    color=ft.Colors.ON_SURFACE
+            title=ft.Row(
+                [
+                    ft.Container(
+                        ft.Icon(ft.Icons.ROCKET_LAUNCH_OUTLINED, color=ft.Colors.PRIMARY, size=22),
+                        bgcolor=tk.tint(tk.BRAND, 0.12),
+                        border_radius=tk.RADIUS_MD,
+                        padding=8,
+                    ),
+                    ft.Column(
+                        [
+                            ft.Text("Actualización disponible", size=tk.TEXT_LG, weight=ft.FontWeight.W_600),
+                            c.muted("Glosaap se cierra, se actualiza y se vuelve a abrir.", size=tk.TEXT_SM),
+                        ],
+                        spacing=0,
+                        tight=True,
+                    ),
+                ],
+                spacing=tk.SPACE_MD,
+            ),
+            content=ft.Container(contenido, width=560),
+            actions=[
+                ft.Row(
+                    [
+                        ft.Row([self._skip_btn, self._remind_btn], spacing=0),
+                        ft.Row([self._cancel_btn, self._download_btn], spacing=tk.SPACE_SM),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 )
-            ], spacing=10),
-            content=ft.Container(content=content, width=380),
-            actions=[self._cancel_btn, self._download_btn],
-            actions_alignment=ft.MainAxisAlignment.END,
-            shape=ft.RoundedRectangleBorder(radius=12),
-            bgcolor=ft.Colors.SURFACE
+            ],
+            actions_padding=ft.padding.only(left=tk.SPACE_LG, right=tk.SPACE_XL, bottom=tk.SPACE_LG),
+            shape=ft.RoundedRectangleBorder(radius=tk.RADIUS_LG),
+            bgcolor=ft.Colors.SURFACE,
         )
 
         self.page.overlay.append(self._dialog)
@@ -511,129 +507,83 @@ class UpdateDialog:
         self.page.update()
 
     def _show_no_updates(self):
-        """Muestra diálogo indicando que no hay actualizaciones"""
+        """Chequeo manual sin novedades: notificación breve."""
         self._close_dialog()
-
-        content = ft.Column([
-            ft.Icon(ft.Icons.CHECK_CIRCLE, color=ft.Colors.GREEN, size=48),
-            ft.Container(height=12),
-            ft.Text(
-                "Estás al día",
-                size=16,
-                weight=ft.FontWeight.W_500,
-                color=ft.Colors.ON_SURFACE,
-                text_align=ft.TextAlign.CENTER
-            ),
-            ft.Text(
-                f"Versión actual: {self.current_version}",
-                size=13,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-                text_align=ft.TextAlign.CENTER
-            )
-        ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4)
-
-        self._dialog = ft.AlertDialog(
-            modal=True,
-            title=ft.Row([
-                ft.Icon(ft.Icons.SYSTEM_UPDATE, color=ft.Colors.PRIMARY, size=28),
-                ft.Text("Actualización", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ON_SURFACE)
-            ], spacing=10),
-            content=ft.Container(content=content, width=280, height=140),
-            actions=[
-                ft.TextButton(
-                    "Cerrar",
-                    on_click=lambda e: self._close_dialog(),
-                    style=ft.ButtonStyle(color=ft.Colors.PRIMARY)
-                )
-            ],
-            actions_alignment=ft.MainAxisAlignment.END,
-            shape=ft.RoundedRectangleBorder(radius=12),
-            bgcolor=ft.Colors.SURFACE
-        )
-
-        self.page.overlay.append(self._dialog)
-        self._dialog.open = True
-        self.page.update()
+        c.toast(self.page, f"Estás al día · versión {self.current_version}", "success")
 
     def _show_error(self, message: str):
-        """Muestra diálogo de error"""
+        """Chequeo manual con error: notificación breve."""
         self._close_dialog()
+        c.toast(self.page, f"No se pudo buscar actualizaciones: {message}", "error")
 
-        content = ft.Column([
-            ft.Icon(ft.Icons.ERROR_OUTLINE, color=ft.Colors.RED, size=48),
-            ft.Container(height=12),
-            ft.Text(
-                message,
-                size=14,
-                color=ft.Colors.ON_SURFACE_VARIANT,
-                text_align=ft.TextAlign.CENTER
-            )
-        ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4)
+    # ------------------------------------------------------------------
+    # Descarga
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _texto_progreso(downloaded: int, total: int, segundos: float) -> str:
+        mb = downloaded / (1024 * 1024)
+        partes = []
+        if total > 0:
+            partes.append(f"{mb:.1f} de {total / (1024 * 1024):.1f} MB")
+            partes.append(f"{downloaded / total * 100:.0f}%")
+        else:
+            partes.append(f"{mb:.1f} MB")
+        if segundos > 0.5 and downloaded > 0:
+            velocidad = downloaded / segundos
+            partes.append(f"{velocidad / (1024 * 1024):.1f} MB/s")
+            if total > downloaded:
+                restante = (total - downloaded) / velocidad
+                partes.append(f"faltan {int(restante // 60)}:{int(restante % 60):02d}")
+        return " · ".join(partes)
 
-        self._dialog = ft.AlertDialog(
-            modal=True,
-            title=ft.Row([
-                ft.Icon(ft.Icons.SYSTEM_UPDATE, color=ft.Colors.RED, size=28),
-                ft.Text("Error", size=18, weight=ft.FontWeight.BOLD, color=ft.Colors.ON_SURFACE)
-            ], spacing=10),
-            content=ft.Container(content=content, width=300, height=120),
-            actions=[
-                ft.TextButton(
-                    "Cerrar",
-                    on_click=lambda e: self._close_dialog(),
-                    style=ft.ButtonStyle(color=ft.Colors.RED)
-                )
-            ],
-            actions_alignment=ft.MainAxisAlignment.END,
-            shape=ft.RoundedRectangleBorder(radius=12),
-            bgcolor=ft.Colors.SURFACE
-        )
+    def _set_downloading_ui(self) -> None:
+        for btn in (self._cancel_btn, self._skip_btn, self._remind_btn):
+            if btn is not None:
+                btn.disabled = True
+        if self._download_btn is not None:
+            self._download_btn.disabled = True
+            self._download_btn.text = "Descargando..."
+        if self._progress_box is not None:
+            self._progress_box.visible = True
+        if self._progress_bar is not None:
+            self._progress_bar.value = None  # indeterminada hasta conocer el total
+            self._progress_bar.color = ft.Colors.PRIMARY
+        if self._progress_text is not None:
+            self._progress_text.value = "Conectando con GitHub..."
+            self._progress_text.color = ft.Colors.ON_SURFACE_VARIANT
 
-        self.page.overlay.append(self._dialog)
-        self._dialog.open = True
-        self.page.update()
+    def _demo_progreso(self, downloaded: int, total: int, velocidad: float) -> None:
+        """Solo para scripts/preview_ui.py."""
+        self._set_downloading_ui()
+        self._progress_bar.value = downloaded / total
+        self._progress_text.value = self._texto_progreso(downloaded, total, downloaded / velocidad)
 
     def _start_download(self, release: ReleaseInfo):
-        """Inicia la descarga de la actualización"""
+        """Inicia la descarga de la actualización."""
         if self._is_downloading:
             return
-
-        # Verificar que los componentes de UI existen
-        if not all([self._download_btn, self._cancel_btn, self._progress_bar, self._progress_text]):
+        if not all([self._download_btn, self._progress_bar, self._progress_text]):
             logger.error("Componentes de UI no inicializados")
             return
 
         self._is_downloading = True
-
-        # Actualizar UI en hilo principal (este método se llama desde click: hilo principal OK)
-        self._download_btn.disabled = True  # type: ignore
-        self._download_btn.text = "Descargando..."  # type: ignore
-        self._cancel_btn.disabled = True  # type: ignore
-        if self._skip_btn is not None:
-            self._skip_btn.disabled = True
-        if self._remind_btn is not None:
-            self._remind_btn.disabled = True
-        self._progress_bar.visible = True  # type: ignore
-        self._progress_bar.value = 0  # type: ignore
-        self._progress_text.visible = True  # type: ignore
-        self._progress_text.value = "Iniciando descarga..."  # type: ignore
+        self._download_started_at = time.time()
+        self._set_downloading_ui()
         self.page.update()
 
         def _apply_progress(downloaded: int, total: int):
-            """Aplica progreso en hilo principal."""
             try:
-                if total > 0 and self._progress_bar and self._progress_text:
-                    progress = downloaded / total
-                    self._progress_bar.value = progress
-                    mb_downloaded = downloaded / (1024 * 1024)
-                    mb_total = total / (1024 * 1024)
-                    self._progress_text.value = f"{mb_downloaded:.1f} MB / {mb_total:.1f} MB ({progress*100:.0f}%)"
+                if self._progress_bar and self._progress_text:
+                    if total > 0:
+                        self._progress_bar.value = downloaded / total
+                    self._progress_text.value = self._texto_progreso(
+                        downloaded, total, time.time() - self._download_started_at
+                    )
                     self.page.update()
             except Exception:
                 pass
 
         def _set_text(message: str):
-            """Actualiza texto de progreso en hilo principal."""
             try:
                 if self._progress_text:
                     self._progress_text.value = message
@@ -642,56 +592,42 @@ class UpdateDialog:
                 pass
 
         def _on_complete_ui():
-            """Marca descarga completada en hilo principal."""
             try:
                 if self._progress_bar and self._progress_text and self._download_btn:
-                    self._progress_bar.value = 1.0
-                    self._progress_text.value = "Descarga completada. Preparando instalación..."
+                    self._progress_bar.value = None
+                    self._progress_bar.color = tk.status_color("success")
+                    self._progress_text.value = "Descarga verificada. Preparando la instalación..."
                     self._download_btn.text = "Instalando..."
                     self.page.update()
             except Exception:
                 pass
 
         def _on_closing_ui():
-            """Avisa cierre para actualizar en hilo principal."""
             try:
                 if self._progress_text:
-                    self._progress_text.value = "Cerrando aplicación para actualizar..."
+                    self._progress_text.value = "Cerrando Glosaap para instalar. Se abrirá de nuevo sola."
                     self.page.update()
             except Exception:
                 pass
 
         def on_progress(downloaded: int, total: int):
-            """Callback de progreso de descarga (viene del worker: reenvía al hilo principal)."""
             self._run_on_ui(_apply_progress, downloaded, total)
 
         def worker():
             try:
-                # Descargar (aviso en hilo principal vía callback)
                 self._run_on_ui(_set_text, "Descargando actualización...")
-
                 downloaded_file = self.update_service.download_update(release, on_progress)
-
-                # Descarga completada (hilo principal)
                 self._run_on_ui(_on_complete_ui)
-
-                # Lanzar updater (I/O, puede ir en worker)
                 logger.info("Lanzando actualizador...")
                 self.update_service.launch_updater(downloaded_file)
-
-                # Notificar que se va a cerrar la app (hilo principal)
                 self._run_on_ui(_on_closing_ui)
-
                 if self.on_update_complete:
                     try:
                         self._run_on_ui(self.on_update_complete)
                     except Exception:
                         pass
-
-                # Cerrar la aplicación después de un breve delay
                 time.sleep(1)
                 self._run_on_ui(self.page.window.close)
-
             except UpdateDownloadError as e:
                 logger.error(f"Error descargando actualización: {e}")
                 self._run_on_ui(self._show_download_error, str(e))
@@ -704,22 +640,20 @@ class UpdateDialog:
         threading.Thread(target=worker, daemon=True).start()
 
     def _show_download_error(self, message: str):
-        """Muestra error durante la descarga (llamar desde hilo principal)."""
+        """Error durante la descarga: mensaje claro y Reintentar."""
         if self._progress_bar:
-            self._progress_bar.visible = False
+            self._progress_bar.value = 0
+            self._progress_bar.color = tk.status_color("error")
         if self._progress_text:
-            self._progress_text.value = str(message)
-            self._progress_text.color = ft.Colors.RED
+            self._progress_text.value = f"No se pudo actualizar: {message}"
+            self._progress_text.color = tk.status_color("error")
         if self._download_btn:
             self._download_btn.disabled = False
             self._download_btn.text = "Reintentar"
-            self._download_btn.icon = ft.Icons.REFRESH
-        if self._cancel_btn:
-            self._cancel_btn.disabled = False
-        if self._skip_btn is not None:
-            self._skip_btn.disabled = False
-        if self._remind_btn is not None:
-            self._remind_btn.disabled = False
+            self._download_btn.icon = ft.Icons.REFRESH_ROUNDED
+        for btn in (self._cancel_btn, self._skip_btn, self._remind_btn):
+            if btn is not None:
+                btn.disabled = False
         self.page.update()
 
     def _close_dialog(self):
@@ -749,9 +683,11 @@ class UpdateChecker:
         page: ft.Page,
         current_version: str,
         github_repo: str = "tu-organizacion/glosaap",
-        check_interval_hours: float = 24
+        check_interval_hours: float = 24,
+        banner_host: ft.Container | None = None,
     ):
         self.page = page
+        self.banner_host = banner_host
         self.current_version = current_version
         self.github_repo = github_repo
         try:
@@ -798,6 +734,7 @@ class UpdateChecker:
             page=self.page,
             current_version=self.current_version,
             github_repo=self.github_repo,
+            banner_host=self.banner_host,
             auto_check=False
         )
         self._update_dialog.check_and_show()
@@ -812,6 +749,7 @@ class UpdateChecker:
             page=self.page,
             current_version=self.current_version,
             github_repo=self.github_repo,
+            banner_host=self.banner_host,
             auto_check=True
         )
 
@@ -843,7 +781,8 @@ class UpdateChecker:
                 page=self.page,
                 current_version=self.current_version,
                 github_repo=self.github_repo,
-                auto_check=False,
+                banner_host=self.banner_host,
+            auto_check=False,
             )
 
             def startup_worker():
@@ -857,7 +796,7 @@ class UpdateChecker:
                     if release:
                         logger.info("Actualización detectada al inicio: v%s", release.version)
                         self._update_dialog._release_info = release
-                        self._update_dialog._run_on_ui(self._update_dialog._show_update_available, release)
+                        self._update_dialog._run_on_ui(self._update_dialog.present_release, release)
                     else:
                         logger.debug("Al inicio: la app está al día en la versión %s", self.current_version)
                 except Exception as ex:
