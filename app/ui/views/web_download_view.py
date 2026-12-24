@@ -1,7 +1,8 @@
 """Descarga automatizada desde portales web (Familiar, Fomag, Nueva EPS).
 
-Pantalla en dos zonas: a la izquierda el formulario por secciones y a la
-derecha el panel de progreso (pasos, avisos, archivos generados y registro).
+Pantalla de un portal: barra de pasos arriba y, debajo, dos columnas (≈65/35):
+configuración por tarjetas + acciones a la izquierda y el panel de actividad
+(estado, avisos, resultados y eventos reales) a la derecha.
 La lógica de descarga y procesamiento es la de los scrapers/procesadores;
 esta vista solo la orquesta y la muestra.
 """
@@ -137,7 +138,7 @@ class WebDownloadView:
             include_stepper=False,  # el stepper va arriba, en su propia barra
             expand=False,
             horizontal_stepper=True,
-            log_height=300,
+            log_height=340,
         )
         self.paneles[eps] = panel
         return panel
@@ -189,97 +190,60 @@ class WebDownloadView:
         tarjeta.on_hover = on_hover
         return tarjeta
 
-    @staticmethod
-    def _col(control: ft.Control, md: int = 6) -> ft.Control:
-        """Ancho dentro del formulario: media fila (md=6) o fila completa (md=12)."""
-        control.col = {"xs": 12, "md": md}
-        return control
+    # Ancho que ocupan el sidebar (240) y los márgenes de la vista alrededor del contenido.
+    _RESERVA_ANCHO = 240 + 2 * t.SPACE_XL + 16
 
     def _layout_portal(
         self,
         eps: str,
-        secciones: list[ft.Control],
+        tarjetas: list[ft.Control],
         acciones: list[ft.Control],
         superior: list[ft.Control] | None = None,
     ):
-        """Una columna: pasos arriba, configuración (plegable) y progreso a todo el ancho."""
+        """Pasos arriba; configuración (≈65 %) y actividad (≈35 %) debajo."""
         panel = self._crear_panel(eps)
-        campos = ft.ResponsiveRow(secciones, spacing=t.SPACE_2XL, run_spacing=t.SPACE_XL)
-        resumen = c.muted("", size=t.TEXT_MD, visible=False)
-        toggle = c.ghost_button(
-            "Editar", lambda e: self._plegar_formulario(eps, None), icon=ft.Icons.EDIT_OUTLINED, visible=False
+        barra_pasos = c.card(
+            panel.stepper.control, padding=ft.padding.symmetric(horizontal=t.SPACE_XL, vertical=t.SPACE_LG)
         )
-        formulario = c.card(
-            ft.Column(
-                [
-                    ft.Row(
-                        [
-                            ft.Row(
-                                [
-                                    ft.Icon(ft.Icons.TUNE_ROUNDED, size=20, color=ft.Colors.PRIMARY),
-                                    c.title("Configuración", size=t.TEXT_LG),
-                                ],
-                                spacing=t.SPACE_SM,
-                            ),
-                            ft.Row([resumen, toggle], spacing=t.SPACE_SM),
-                        ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    ),
-                    campos,
-                    ft.Row(acciones, spacing=t.SPACE_MD, wrap=True),
-                ],
-                spacing=t.SPACE_XL,
-            )
+        barra_acciones = ft.Container(
+            ft.Row(acciones, spacing=t.SPACE_MD, wrap=True, run_spacing=t.SPACE_SM),
+            padding=ft.padding.only(top=t.SPACE_XS),
         )
-        barra_pasos = c.card(panel.stepper.control, padding=ft.padding.symmetric(horizontal=t.SPACE_XL, vertical=t.SPACE_LG))
-        progreso = ft.Container(panel.control, visible=False)
-        self._partes[eps] = {"campos": campos, "resumen": resumen, "toggle": toggle, "progreso": progreso}
+        configuracion = ft.Column([*tarjetas, barra_acciones], spacing=t.SPACE_LG, col={"xs": 12, "lg": 8})
+        actividad = ft.Container(panel.control, col={"xs": 12, "lg": 4})
         return ft.Column(
-            [*(superior or []), barra_pasos, formulario, progreso],
+            [
+                *(superior or []),
+                barra_pasos,
+                ft.ResponsiveRow(
+                    [configuracion, actividad],
+                    spacing=t.SPACE_LG,
+                    run_spacing=t.SPACE_LG,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                ),
+            ],
             spacing=t.SPACE_LG,
-            scroll=ft.ScrollMode.AUTO,
-            expand=True,
         )
 
-    def _resumen_formulario(self, eps: str) -> str:
-        if eps == EPS_FAMILIAR:
-            usuario, desde, hasta = self.familiar_usuario, self.familiar_fecha_inicio, self.familiar_fecha_fin
-        elif eps == EPS_FOMAG:
-            usuario, desde, hasta = self.fomag_usuario, self.fomag_fecha_inicio, self.fomag_fecha_fin
-        else:
-            usuario, desde, hasta = self.nueva_eps_usuario, self.nueva_eps_fecha_inicio, self.nueva_eps_fecha_fin
-        d, h = (desde.value or "").strip(), (hasta.value or "").strip()
-        periodo = f"{d} a {h}" if d and h else "periodo por defecto"
-        return f"{(usuario.value or '').strip() or 'sin usuario'} · {periodo}"
+    def _recordar(self, remember, forget_btn) -> ft.Row:
+        return ft.Row([remember, forget_btn], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
 
-    def _plegar_formulario(self, eps: str, plegar: bool | None) -> None:
-        """Pliega (True), despliega (False) o alterna (None) la configuración."""
-        partes = self._partes[eps]
-        if plegar is None:
-            plegar = partes["campos"].visible
-        partes["campos"].visible = not plegar
-        partes["resumen"].value = self._resumen_formulario(eps)
-        partes["resumen"].visible = plegar
-        partes["toggle"].visible = True
-        partes["toggle"].text = "Editar" if plegar else "Ocultar"
-        partes["toggle"].icon = ft.Icons.EDIT_OUTLINED if plegar else ft.Icons.EXPAND_LESS_ROUNDED
-        partes["progreso"].visible = True
-        try:
-            self.page.update()
-        except Exception:
-            pass
-
-    def _seccion_credenciales(self, campos, remember, forget_btn):
-        return c.section(
+    def _seccion_credenciales(self, campos, remember, forget_btn, description=None):
+        """Tarjeta de credenciales: campos en rejilla de dos columnas + recordar/olvidar."""
+        rejilla = ft.ResponsiveRow(
+            [ft.Container(campo, col={"xs": 12, "md": 6}) for campo in campos],
+            spacing=t.SPACE_MD,
+            run_spacing=t.SPACE_MD,
+        )
+        return c.section_card(
             "Credenciales",
-            [*campos, ft.Row([remember, forget_btn], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)],
-            icon=ft.Icons.LOCK_OUTLINE_ROUNDED,
+            [rejilla, self._recordar(remember, forget_btn)],
+            description=description or "Se usan solo para iniciar sesión en el portal.",
         )
 
     def build(self):
         """Construye la vista."""
         self._badges_credenciales: dict[str, ft.Container] = {}
-        self._partes: dict[str, dict[str, ft.Control]] = {}
 
         # ---------- Selección ----------
         self.selection_view = ft.Container(
@@ -327,17 +291,16 @@ class WebDownloadView:
         self.familiar_form = self._layout_portal(
             EPS_FAMILIAR,
             [
-                self._col(self._seccion_credenciales(
+                self._seccion_credenciales(
                     [self.familiar_nit, self.familiar_usuario, self.familiar_password],
                     self.familiar_remember,
                     self.familiar_forget_btn,
-                )),
-                self._col(c.section(
+                ),
+                c.section_card(
                     "Periodo",
                     [ft.Row([self.familiar_fecha_inicio, self.familiar_fecha_fin], spacing=t.SPACE_MD)],
-                    icon=ft.Icons.DATE_RANGE_ROUNDED,
                     description="Opcional. Vacío = lo que muestre el portal por defecto.",
-                )),
+                ),
             ],
             [self.familiar_btn],
         )
@@ -357,22 +320,19 @@ class WebDownloadView:
         self.fomag_form = self._layout_portal(
             EPS_FOMAG,
             [
-                self._col(c.banner(
-                    "Sesión persistente",
-                    "La primera vez resuelve el CAPTCHA en el navegador; después la sesión queda "
-                    "guardada.",
-                    "info",
-                ), 12),
-                self._col(self._seccion_credenciales(
-                    [self.fomag_usuario, self.fomag_password], self.fomag_remember, self.fomag_forget_btn
-                )),
-                self._col(c.section(
+                self._seccion_credenciales(
+                    [self.fomag_usuario, self.fomag_password],
+                    self.fomag_remember,
+                    self.fomag_forget_btn,
+                    description="La primera vez resuelve el CAPTCHA en el navegador; después la sesión "
+                    "queda guardada.",
+                ),
+                c.section_card(
                     "Periodo del informe",
                     [ft.Row([self.fomag_fecha_inicio, self.fomag_fecha_fin], spacing=t.SPACE_MD)],
-                    icon=ft.Icons.DATE_RANGE_ROUNDED,
                     description="Máx. 14 días por consulta: un rango mayor se descarga en tramos. "
                     "Vacío = últimos 14 días.",
-                )),
+                ),
             ],
             [self.fomag_btn],
         )
@@ -414,24 +374,35 @@ class WebDownloadView:
         self.nueva_eps_form = self._layout_portal(
             EPS_NUEVA,
             [
-                self._col(self._seccion_credenciales(
+                self._seccion_credenciales(
                     [self.nueva_eps_usuario, self.nueva_eps_password],
                     self.nueva_eps_remember,
                     self.nueva_eps_forget_btn,
-                )),
-                self._col(c.section(
+                    description="Usuario de VCO / SABI.",
+                ),
+                c.section_card(
                     "Reporte y periodo",
                     [
-                        ft.Row([self.nueva_eps_report_type]),
+                        ft.ResponsiveRow([ft.Container(self.nueva_eps_report_type, col=12)]),
                         ft.Row(
                             [self.nueva_eps_fecha_inicio, self.nueva_eps_fecha_fin], spacing=t.SPACE_MD
                         ),
                     ],
-                    icon=ft.Icons.DATE_RANGE_ROUNDED,
                     description="SABI consulta mes a mes (máx. 31 días); varios meses se descargan "
                     "por tramos. Vacío = mes actual.",
-                )),
-                self._col(self.nueva_eps_unificar, 12),
+                ),
+                c.section_card(
+                    "Procesamiento",
+                    [
+                        self.nueva_eps_unificar,
+                        c.muted(
+                            "Une los reportes, valida las facturas contra DGH y deja un intermedio "
+                            "para revisar antes de generar Objeciones. Desmárcalo para solo descargar.",
+                            size=t.TEXT_SM,
+                        ),
+                    ],
+                    spacing=t.SPACE_SM,
+                ),
             ],
             [self.nueva_eps_btn, self.nueva_eps_continuar_btn],
             superior=[self.nueva_eps_pendiente],
@@ -439,26 +410,35 @@ class WebDownloadView:
 
         # ---------- Formulario (portal elegido) ----------
         self.form_title = c.title("", size=t.TEXT_XL)
-        self.form_body = ft.Container(expand=True)
-        self.form_view = ft.Container(
-            content=ft.Column(
+        self.form_desc = c.muted("", size=t.TEXT_MD)
+        self.form_body = ft.Container()
+        cuerpo = c.Constrained(
+            ft.Column(
                 [
-                    ft.Row(
+                    ft.Column(
                         [
-                            c.ghost_button(
-                                "Portales", lambda e: self.show_selection(), icon=ft.Icons.ARROW_BACK_ROUNDED
+                            ft.Row(
+                                [
+                                    c.ghost_button(
+                                        "Portales",
+                                        lambda e: self.show_selection(),
+                                        icon=ft.Icons.ARROW_BACK_ROUNDED,
+                                    ),
+                                ],
                             ),
-                            ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, size=16, color=ft.Colors.OUTLINE),
                             self.form_title,
+                            self.form_desc,
                         ],
-                        spacing=t.SPACE_XS,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=2,
                     ),
                     self.form_body,
                 ],
                 spacing=t.SPACE_LG,
-                expand=True,
             ),
+            reserve=self._RESERVA_ANCHO,
+        )
+        self.form_view = ft.Container(
+            content=ft.Column([cuerpo.control], scroll=ft.ScrollMode.AUTO, expand=True),
             padding=ft.padding.only(left=t.SPACE_XL, right=t.SPACE_XL, top=t.SPACE_MD, bottom=t.SPACE_XL),
             expand=True,
             visible=False,
@@ -518,6 +498,8 @@ class WebDownloadView:
         self.selection_view.visible = False
         self.form_view.visible = True
         self.form_title.value = eps_name
+        self.form_desc.value = PORTALES[eps_name]["descripcion"]
+        c.Constrained.bind(self.page)
         if eps_name == EPS_FAMILIAR:
             self._load_familiar_credentials()
             self.form_body.content = self.familiar_form
@@ -622,7 +604,6 @@ class WebDownloadView:
 
     def _iniciar(self, eps: str, primer_mensaje: str) -> None:
         panel = self.paneles[eps]
-        self._plegar_formulario(eps, True)
         panel.start()
         panel.stepper.set("login", c.STEP_ACTIVE)
         panel.log(primer_mensaje)
@@ -640,6 +621,13 @@ class WebDownloadView:
             if actual:
                 panel.stepper.set(actual, c.STEP_ERROR)
             panel.set_status("Con error", "error")
+            panel.add_notice(
+                c.banner(
+                    "El proceso se detuvo",
+                    f"{mensaje} Revisa los eventos y vuelve a intentarlo.",
+                    "error",
+                )
+            )
             panel.log(mensaje, "error")
         self.page.update()
 
@@ -860,6 +848,7 @@ class WebDownloadView:
                 "'Continuar proceso'.",
                 "warning",
                 [c.primary_button("Continuar proceso", self.continuar_nueva_eps, icon=ft.Icons.PLAY_ARROW_ROUNDED)],
+                stacked=True,
             )
         )
         panel.set_status("Esperando revisión", "warning")
@@ -916,7 +905,6 @@ class WebDownloadView:
         self.nueva_eps_continuar_btn.disabled = True
         self.nueva_eps_btn.disabled = True
         panel = self.paneles[EPS_NUEVA]
-        self._plegar_formulario(EPS_NUEVA, True)
         panel.clear_notices()
         panel.set_status("En curso", "info")
         self._paso(EPS_NUEVA, "intermedio", c.STEP_ACTIVE, "Leyendo el intermedio corregido")

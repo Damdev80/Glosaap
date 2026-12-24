@@ -41,14 +41,13 @@ def card(
     on_click: Callable | None = None,
     **kw: Any,
 ) -> ft.Container:
-    """Tarjeta blanca (o superficie en oscuro) con borde suave."""
+    """Superficie plana con un borde fino (sin sombra)."""
     return ft.Container(
         content=content,
         padding=padding,
         bgcolor=ft.Colors.SURFACE,
-        border=ft.border.all(1, ft.Colors.OUTLINE_VARIANT),
+        border=ft.border.all(t.BORDER_WIDTH, t.BORDER),
         border_radius=t.RADIUS_LG,
-        shadow=t.shadow_sm(),
         expand=expand,
         width=width,
         on_click=on_click,
@@ -78,7 +77,112 @@ def section(
 
 
 def divider() -> ft.Divider:
-    return ft.Divider(height=1, thickness=1, color=ft.Colors.OUTLINE_VARIANT)
+    return ft.Divider(height=1, thickness=1, color=t.BORDER)
+
+
+def overline(text: str) -> ft.Text:
+    """Rótulo pequeño de grupo (p. ej. secciones del sidebar)."""
+    return ft.Text(text, size=t.TEXT_XS, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE_VARIANT)
+
+
+def section_card(
+    heading: str,
+    controls: Sequence[ft.Control],
+    description: str | None = None,
+    trailing: ft.Control | None = None,
+    spacing: int = t.SPACE_LG,
+    **kw: Any,
+) -> ft.Container:
+    """Tarjeta de un grupo de campos: título, descripción opcional y contenido."""
+    cabecera = ft.Row(
+        [
+            ft.Column(
+                [
+                    ft.Text(heading, size=t.TEXT_BASE, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE),
+                    *([muted(description, size=t.TEXT_SM)] if description else []),
+                ],
+                spacing=2,
+                expand=True,
+                tight=True,
+            ),
+            *([trailing] if trailing else []),
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+    return card(ft.Column([cabecera, *controls], spacing=spacing), **kw)
+
+
+def empty_state(icon: str, heading: str, text: str | None = None, compact: bool = False) -> ft.Container:
+    """Estado vacío: ícono tenue + título + explicación breve."""
+    return ft.Container(
+        content=ft.Column(
+            [
+                ft.Icon(icon, size=24 if compact else 32, color=ft.Colors.OUTLINE),
+                ft.Text(heading, size=t.TEXT_MD, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE),
+                *([muted(text, size=t.TEXT_SM, text_align=ft.TextAlign.CENTER)] if text else []),
+            ],
+            spacing=t.SPACE_XS,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
+        alignment=ft.alignment.center,
+        padding=ft.padding.symmetric(horizontal=t.SPACE_LG, vertical=t.SPACE_LG if compact else t.SPACE_2XL),
+    )
+
+
+def spinner(size: int = 14, color: str | None = None) -> ft.ProgressRing:
+    """Indicador de carga pequeño (en línea)."""
+    return ft.ProgressRing(width=size, height=size, stroke_width=2, color=color or ft.Colors.PRIMARY)
+
+
+class Constrained:
+    """Centra un contenido y lo limita a ``max_width`` (Flet 0.27 no tiene max-width).
+
+    El ancho se recalcula con el tamaño de la ventana: ``reserve`` es lo que
+    ocupan el sidebar y los márgenes alrededor.
+    """
+
+    _instancias: list[Constrained] = []
+    _page_enganchada: Any = None
+
+    def __init__(self, content: ft.Control, max_width: int = t.CONTENT_MAX_WIDTH, reserve: int = 0):
+        self.max_width = max_width
+        self.reserve = reserve
+        self.inner = ft.Container(content=content, width=max_width)
+        self.control = ft.Row([self.inner], alignment=ft.MainAxisAlignment.CENTER)
+        Constrained._instancias.append(self)
+
+    def fit(self, available: float | None) -> None:
+        if not available:
+            return
+        self.inner.width = max(320, min(self.max_width, int(available) - self.reserve))
+
+    @classmethod
+    def bind(cls, page: ft.Page) -> None:
+        """Ajusta todos los contenidos ahora y en cada cambio de tamaño de la ventana."""
+        ancho = getattr(page, "width", None) or getattr(getattr(page, "window", None), "width", None)
+        for inst in cls._instancias:
+            inst.fit(ancho)
+        if cls._page_enganchada is page:
+            return
+        cls._page_enganchada = page
+        previo = page.on_resized
+
+        def _on_resized(e):
+            if previo:
+                try:
+                    previo(e)
+                except Exception:
+                    pass
+            ancho_e = getattr(e, "width", None) or getattr(page, "width", None)
+            for inst in cls._instancias:
+                inst.fit(ancho_e)
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        page.on_resized = _on_resized
 
 
 def page_header(
@@ -120,11 +224,20 @@ def page_header(
 # ---------------------------------------------------------------------------
 
 
-def _button_style() -> ft.ButtonStyle:
+def _button_style(secundario: bool = False) -> ft.ButtonStyle:
     return ft.ButtonStyle(
         shape=ft.RoundedRectangleBorder(radius=t.RADIUS_MD),
-        padding=ft.padding.symmetric(horizontal=t.SPACE_LG + 4, vertical=t.SPACE_MD),
-        text_style=ft.TextStyle(size=t.TEXT_BASE, weight=ft.FontWeight.W_600),
+        padding=ft.padding.symmetric(horizontal=t.SPACE_LG, vertical=t.SPACE_MD),
+        text_style=ft.TextStyle(size=t.TEXT_MD, weight=ft.FontWeight.W_600),
+        elevation=0,
+        **(
+            {
+                "color": ft.Colors.ON_SURFACE,
+                "side": ft.BorderSide(t.BORDER_WIDTH, ft.Colors.OUTLINE),
+            }
+            if secundario
+            else {}
+        ),
     )
 
 
@@ -139,7 +252,7 @@ def secondary_button(
     text: str, on_click: Callable | None = None, icon: str | None = None, **kw: Any
 ) -> ft.OutlinedButton:
     kw.setdefault("height", t.CONTROL_HEIGHT)
-    return ft.OutlinedButton(text, icon=icon, on_click=on_click, style=_button_style(), **kw)
+    return ft.OutlinedButton(text, icon=icon, on_click=on_click, style=_button_style(secundario=True), **kw)
 
 
 def ghost_button(
@@ -212,17 +325,19 @@ def checkbox(label: str, value: bool = False, **kw: Any) -> ft.Checkbox:
 # ---------------------------------------------------------------------------
 
 
-def badge(text: str, kind: str = "neutral", icon: str | None = None) -> ft.Container:
+def badge(text: str, kind: str = "neutral", icon: str | None = None, loading: bool = False) -> ft.Container:
     color = t.status_color(kind)
     fila: list[ft.Control] = []
-    if icon:
+    if loading:
+        fila.append(spinner(10, color))
+    elif icon:
         fila.append(ft.Icon(icon, size=12, color=color))
     fila.append(ft.Text(text, size=t.TEXT_XS, weight=ft.FontWeight.W_600, color=color))
     return ft.Container(
         content=ft.Row(fila, spacing=4, tight=True),
         padding=ft.padding.symmetric(horizontal=t.SPACE_SM, vertical=3),
-        bgcolor=t.tint(color, 0.12),
-        border_radius=999,
+        bgcolor=t.tint(color, 0.10),
+        border_radius=t.RADIUS_SM,
     )
 
 
@@ -233,15 +348,21 @@ def banner(
     actions: Sequence[ft.Control] = (),
     on_close: Callable | None = None,
     visible: bool = True,
+    stacked: bool = False,
 ) -> ft.Container:
-    """Aviso en línea (no modal) con ícono, texto y acciones."""
+    """Aviso en línea (no modal) con ícono, texto y acciones.
+
+    ``stacked=True`` pone las acciones debajo del texto (columnas estrechas).
+    """
     color = t.status_color(kind)
     textos: list[ft.Control] = [
         ft.Text(heading, size=t.TEXT_BASE, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE)
     ]
     if message:
         textos.append(ft.Text(message, size=t.TEXT_MD, color=ft.Colors.ON_SURFACE_VARIANT))
-    derecha: list[ft.Control] = list(actions)
+    derecha: list[ft.Control] = [] if stacked else list(actions)
+    if stacked and actions:
+        textos.append(ft.Container(ft.Row(list(actions), spacing=t.SPACE_SM, wrap=True), padding=ft.padding.only(top=t.SPACE_SM)))
     if on_close:
         derecha.append(
             ft.IconButton(
@@ -251,16 +372,16 @@ def banner(
     return ft.Container(
         content=ft.Row(
             [
-                ft.Icon(t.status_icon(kind), color=color, size=22),
+                ft.Icon(t.status_icon(kind), color=color, size=20),
                 ft.Column(textos, spacing=2, expand=True, tight=True),
                 ft.Row(derecha, spacing=t.SPACE_XS, tight=True),
             ],
             spacing=t.SPACE_MD,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.START if stacked else ft.CrossAxisAlignment.CENTER,
         ),
         padding=ft.padding.symmetric(horizontal=t.SPACE_LG, vertical=t.SPACE_MD),
-        bgcolor=t.tint(color, 0.08),
-        border=ft.border.all(1, t.tint(color, 0.35)),
+        bgcolor=t.tint(color, 0.06),
+        border=ft.border.all(t.BORDER_WIDTH, t.tint(color, 0.30)),
         border_radius=t.RADIUS_MD,
         visible=visible,
     )
@@ -301,25 +422,59 @@ STEP_DONE = "done"
 STEP_ERROR = "error"
 STEP_WAITING = "waiting"
 
-_STEP_LOOK = {
-    STEP_PENDING: (ft.Icons.RADIO_BUTTON_UNCHECKED, "neutral"),
-    STEP_ACTIVE: (ft.Icons.AUTORENEW_ROUNDED, "info"),
-    STEP_DONE: (ft.Icons.CHECK_CIRCLE_ROUNDED, "success"),
-    STEP_ERROR: (ft.Icons.CANCEL_ROUNDED, "error"),
-    STEP_WAITING: (ft.Icons.PAUSE_CIRCLE_FILLED_ROUNDED, "warning"),
+_STEP_KIND = {
+    STEP_PENDING: "neutral",
+    STEP_ACTIVE: "info",
+    STEP_DONE: "success",
+    STEP_ERROR: "error",
+    STEP_WAITING: "warning",
+}
+_STEP_ICON = {
+    STEP_DONE: ft.Icons.CHECK_ROUNDED,
+    STEP_ERROR: ft.Icons.CLOSE_ROUNDED,
+    STEP_WAITING: ft.Icons.PAUSE_ROUNDED,
+}
+STEP_TEXT = {
+    STEP_PENDING: "Pendiente",
+    STEP_ACTIVE: "En ejecución",
+    STEP_DONE: "Completado",
+    STEP_ERROR: "Falló",
+    STEP_WAITING: "Esperando revisión",
 }
 
 
-class Stepper:
-    """Pasos con estado (pendiente/en curso/listo/error/esperando).
+def _step_marker(numero: int, estado: str, size: int = 24) -> ft.Container:
+    """Marcador del paso: número (pendiente), spinner (en ejecución), ✓, ✕ o pausa."""
+    color = t.status_color(_STEP_KIND[estado])
+    if estado == STEP_PENDING:
+        contenido: ft.Control = ft.Text(
+            str(numero), size=t.TEXT_XS, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE_VARIANT
+        )
+        return ft.Container(
+            contenido, width=size, height=size, border_radius=size,
+            border=ft.border.all(1.5, ft.Colors.OUTLINE), alignment=ft.alignment.center,
+        )
+    if estado == STEP_ACTIVE:
+        return ft.Container(
+            spinner(size - 8, color), width=size, height=size, border_radius=size,
+            border=ft.border.all(1.5, color), alignment=ft.alignment.center,
+        )
+    return ft.Container(
+        ft.Icon(_STEP_ICON[estado], size=size - 10, color=ft.Colors.WHITE),
+        width=size, height=size, border_radius=size, bgcolor=color, alignment=ft.alignment.center,
+    )
 
-    ``horizontal=True`` los pone en fila (barra superior de un proceso).
+
+class Stepper:
+    """Pasos con estado: pendiente, en ejecución, completado, fallido o esperando.
+
+    ``horizontal=True`` los pone en fila (barra de un proceso).
     """
 
     def __init__(self, steps: Sequence[tuple[str, str]], horizontal: bool = False):
         self.horizontal = horizontal
         self.control = (
-            ft.Row(spacing=0, vertical_alignment=ft.CrossAxisAlignment.START)
+            ft.Row(spacing=t.SPACE_SM, vertical_alignment=ft.CrossAxisAlignment.START)
             if horizontal
             else ft.Column(spacing=0)
         )
@@ -351,86 +506,72 @@ class Stepper:
                 return k
         return None
 
+    def _textos(self, key: str, size: int) -> list[ft.Control]:
+        estado = self.states[key]
+        pendiente = estado == STEP_PENDING
+        textos: list[ft.Control] = [
+            ft.Text(
+                self.labels[key],
+                size=size,
+                weight=ft.FontWeight.W_400 if pendiente else ft.FontWeight.W_600,
+                color=ft.Colors.ON_SURFACE_VARIANT if pendiente else ft.Colors.ON_SURFACE,
+                no_wrap=self.horizontal,
+                overflow=ft.TextOverflow.ELLIPSIS if self.horizontal else None,
+            )
+        ]
+        detalle = self.details[key] or ("" if pendiente or estado == STEP_DONE else STEP_TEXT[estado])
+        if detalle:
+            color = t.status_color(_STEP_KIND[estado]) if estado != STEP_DONE else ft.Colors.ON_SURFACE_VARIANT
+            textos.append(
+                ft.Text(detalle, size=t.TEXT_XS, color=color, no_wrap=self.horizontal,
+                        overflow=ft.TextOverflow.ELLIPSIS if self.horizontal else None)
+            )
+        return textos
+
     def _render(self) -> None:
         if self.horizontal:
             self._render_horizontal()
             return
         filas: list[ft.Control] = []
         for i, key in enumerate(self.keys):
-            icono, kind = _STEP_LOOK[self.states[key]]
-            color = t.status_color(kind)
-            activo = self.states[key] != STEP_PENDING
-            textos: list[ft.Control] = [
-                ft.Text(
-                    self.labels[key],
-                    size=t.TEXT_BASE,
-                    weight=ft.FontWeight.W_600 if activo else ft.FontWeight.W_400,
-                    color=ft.Colors.ON_SURFACE if activo else ft.Colors.ON_SURFACE_VARIANT,
-                )
-            ]
-            if self.details[key]:
-                textos.append(ft.Text(self.details[key], size=t.TEXT_SM, color=color))
-            linea = ft.Container(
-                width=2,
-                height=14,
-                bgcolor=ft.Colors.OUTLINE_VARIANT,
-                margin=ft.margin.only(left=10),
-                visible=i < len(self.keys) - 1,
-            )
+            ultimo = i == len(self.keys) - 1
             filas.append(
                 ft.Row(
-                    [ft.Icon(icono, size=22, color=color), ft.Column(textos, spacing=0, expand=True)],
+                    [_step_marker(i + 1, self.states[key]), ft.Column(self._textos(key, t.TEXT_MD), spacing=0, expand=True)],
                     spacing=t.SPACE_MD,
                     vertical_alignment=ft.CrossAxisAlignment.START,
                 )
             )
-            filas.append(linea)
+            filas.append(
+                ft.Container(
+                    width=1.5,
+                    height=12,
+                    bgcolor=t.status_color("success") if self.states[key] == STEP_DONE else t.BORDER,
+                    margin=ft.margin.only(left=11.25, top=2, bottom=2),
+                    visible=not ultimo,
+                )
+            )
         self.control.controls = filas
-
 
     def _render_horizontal(self) -> None:
         items: list[ft.Control] = []
         for i, key in enumerate(self.keys):
-            estado = self.states[key]
-            icono, kind = _STEP_LOOK[estado]
-            color = t.status_color(kind)
-            activo = estado != STEP_PENDING
-            textos: list[ft.Control] = [
-                ft.Text(
-                    self.labels[key],
-                    size=t.TEXT_SM,
-                    weight=ft.FontWeight.W_600 if activo else ft.FontWeight.W_400,
-                    color=ft.Colors.ON_SURFACE if activo else ft.Colors.ON_SURFACE_VARIANT,
-                    text_align=ft.TextAlign.CENTER,
-                )
-            ]
-            if self.details[key]:
-                textos.append(
-                    ft.Text(self.details[key], size=t.TEXT_XS, color=color, text_align=ft.TextAlign.CENTER)
-                )
-            circulo = ft.Container(
-                content=ft.Icon(icono, size=22, color=color),
-                bgcolor=t.tint(color, 0.12) if activo else None,
-                border_radius=999,
-                padding=4,
-            )
             items.append(
-                ft.Column(
-                    [circulo, *textos],
-                    spacing=4,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    expand=True,
+                ft.Row(
+                    [_step_marker(i + 1, self.states[key]), ft.Column(self._textos(key, t.TEXT_SM), spacing=0, tight=True)],
+                    spacing=t.SPACE_SM,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                    tight=True,
                 )
             )
             if i < len(self.keys) - 1:
-                siguiente_activo = self.states[self.keys[i + 1]] != STEP_PENDING
+                hecho = self.states[key] == STEP_DONE
                 items.append(
                     ft.Container(
-                        height=2,
-                        width=40,
-                        bgcolor=t.status_color("success") if siguiente_activo else ft.Colors.OUTLINE_VARIANT,
-                        margin=ft.margin.only(top=16),
-                        border_radius=1,
+                        height=1.5,
+                        expand=True,
+                        bgcolor=t.status_color("success") if hecho else t.BORDER,
+                        margin=ft.margin.only(top=11),
                     )
                 )
         self.control.controls = items
@@ -494,9 +635,8 @@ def file_result_row(
             spacing=t.SPACE_MD,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.padding.symmetric(horizontal=t.SPACE_MD, vertical=t.SPACE_SM),
-        bgcolor=t.tint(color, 0.06),
-        border=ft.border.all(1, t.tint(color, 0.25)),
+        padding=ft.padding.only(left=t.SPACE_MD, right=t.SPACE_XS, top=t.SPACE_XS, bottom=t.SPACE_XS),
+        border=ft.border.all(t.BORDER_WIDTH, t.BORDER),
         border_radius=t.RADIUS_MD,
     )
 
@@ -510,7 +650,10 @@ _LEVEL_ICON = {
 
 
 class ProgressPanel:
-    """Panel de un proceso: estado, (stepper), avisos, archivos y registro."""
+    """Panel de actividad de un proceso: estado, (pasos), avisos, resultados y eventos.
+
+    Solo muestra lo que el proceso reporta (mensajes, pasos y archivos reales).
+    """
 
     MAX_LOG = 300
 
@@ -519,11 +662,12 @@ class ProgressPanel:
         steps: Sequence[tuple[str, str]],
         on_open: Callable[[str], None],
         on_open_folder: Callable[[str], None],
-        idle_text: str = "Completa el formulario y pulsa el botón para empezar.",
+        idle_text: str = "Cuando inicies el proceso verás aquí cada evento, los errores y los archivos generados.",
         include_stepper: bool = True,
         expand: bool = True,
         horizontal_stepper: bool = False,
         log_height: int = 260,
+        heading: str = "Actividad",
     ):
         self.on_open = on_open
         self.on_open_folder = on_open_folder
@@ -531,51 +675,53 @@ class ProgressPanel:
         self.stepper = Stepper(steps, horizontal=horizontal_stepper)
         self.status_holder = ft.Container(content=badge("Sin iniciar", "neutral"))
         self.notice_holder = ft.Column(spacing=t.SPACE_SM)
-        self.results = ft.Column(spacing=t.SPACE_SM)
+        self.results = ft.Column(spacing=t.SPACE_XS)
         self.results_section = ft.Column(
-            [ft.Text("Archivos", size=t.TEXT_MD, weight=ft.FontWeight.W_600), self.results],
-            spacing=t.SPACE_SM,
-            visible=False,
+            [overline("RESULTADOS"), self.results], spacing=t.SPACE_SM, visible=False
         )
-        self.log_view = ft.ListView(spacing=4, auto_scroll=True, expand=True)
-        self.empty = muted(idle_text, size=t.TEXT_MD, italic=True)
+        self.log_view = ft.ListView(spacing=6, auto_scroll=True, expand=True)
+        self.empty = empty_state(ft.Icons.TIMELINE_ROUNDED, "Sin actividad todavía", idle_text, compact=True)
         self.log_view.controls.append(self.empty)
         self.control = card(
             ft.Column(
                 [
                     ft.Row(
-                        [title("Progreso", size=t.TEXT_LG), self.status_holder],
+                        [title(heading, size=t.TEXT_BASE), self.status_holder],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     *([self.stepper.control] if include_stepper else []),
                     self.notice_holder,
                     self.results_section,
-                    divider(),
-                    ft.Text("Registro", size=t.TEXT_MD, weight=ft.FontWeight.W_600),
-                    ft.Container(
-                        content=self.log_view,
-                        height=log_height,
-                        bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-                        border_radius=t.RADIUS_MD,
-                        padding=t.SPACE_MD,
+                    ft.Column(
+                        [
+                            overline("EVENTOS"),
+                            ft.Container(
+                                content=self.log_view,
+                                height=log_height,
+                                border=ft.border.all(t.BORDER_WIDTH, t.BORDER),
+                                border_radius=t.RADIUS_MD,
+                                padding=t.SPACE_MD,
+                            ),
+                        ],
+                        spacing=t.SPACE_SM,
                     ),
                 ],
                 spacing=t.SPACE_LG,
                 expand=expand,
                 scroll=ft.ScrollMode.AUTO if expand else None,
             ),
+            padding=t.SPACE_LG,
             expand=expand,
         )
 
     # Estado general -------------------------------------------------------
     def set_status(self, text: str, kind: str = "info") -> None:
         icono = {
-            "info": ft.Icons.AUTORENEW_ROUNDED,
             "success": ft.Icons.CHECK_ROUNDED,
             "warning": ft.Icons.PAUSE_ROUNDED,
             "error": ft.Icons.CLOSE_ROUNDED,
         }.get(kind)
-        self.status_holder.content = badge(text, kind, icono)
+        self.status_holder.content = badge(text, kind, icono, loading=kind == "info")
 
     def start(self, steps: Sequence[tuple[str, str]] | None = None, status: str = "En curso") -> None:
         if steps is not None:
@@ -596,12 +742,17 @@ class ProgressPanel:
         self.log_view.controls.append(
             ft.Row(
                 [
-                    ft.Text(datetime.now().strftime("%H:%M:%S"), size=t.TEXT_XS, color=ft.Colors.OUTLINE),
+                    ft.Text(
+                        datetime.now().strftime("%H:%M:%S"),
+                        size=t.TEXT_XS,
+                        color=ft.Colors.OUTLINE,
+                        font_family="Consolas",
+                    ),
                     ft.Icon(_LEVEL_ICON.get(level, ft.Icons.CHEVRON_RIGHT_ROUNDED), size=14, color=color),
                     ft.Text(
                         message,
                         size=t.TEXT_SM,
-                        color=ft.Colors.ON_SURFACE if level == "info" else color,
+                        color=ft.Colors.ON_SURFACE if level in ("info", "success") else color,
                         selectable=True,
                         expand=True,
                     ),

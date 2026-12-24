@@ -6,6 +6,19 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.20.0] - 2026-12-24
+
+### 🎨 Interfaz (rediseño, empezando por Descarga Web de Nueva EPS)
+- **Distribución 65/35 con ancho máximo:** arriba la barra de pasos; debajo, a la izquierda, la configuración en tarjetas separadas (Credenciales · Reporte y periodo · Procesamiento) con la barra de acciones; a la derecha, el panel de **Actividad**. En ventanas estrechas las columnas se apilan, y en pantallas anchas el contenido no pasa de 1180 px.
+- **Stepper nuevo** con estados claros: pendiente (número), en ejecución (spinner), completado (✓), fallido (✕) y esperando revisión (pausa), cada uno con su texto.
+- **Panel de Actividad:** estado en vivo, avisos, resultados (Abrir / Abrir carpeta) y eventos con hora. Incluye un estado vacío, uno de carga y uno de error ("El proceso se detuvo" con el motivo). Solo muestra lo que el proceso reporta.
+- **Estilo más sobrio:** sin sombras, radios de 4–8 px y un solo tono de borde. Acción primaria sólida y secundaria con contorno neutro.
+- **Sidebar:** la opción activa se marca de forma discreta (fondo tenue, texto azul e indicador lateral), las demás tienen hover y los rótulos de sección son más finos.
+- Nuevas piezas reutilizables en `app/ui/design`: `section_card`, `empty_state`, `spinner`, `Constrained` (ancho máximo), `banner(stacked=True)` y `badge(loading=True)`.
+- Sin cambios en procesadores, scrapers, SQL ni en la lógica de descarga.
+
+---
+
 ## [0.19.1] - 2026-12-23
 
 ### 🎨 Interfaz

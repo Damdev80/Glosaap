@@ -136,10 +136,12 @@ def main(page: ft.Page) -> None:
     if PANTALLA == "componentes":
         root = _componentes(page)
     elif PANTALLA.startswith("web_"):
-        # Simula el sidebar real (240 px) para ver el ancho que queda.
-        sidebar = ft.Container(width=240, bgcolor=ft.Colors.SURFACE,
-                               border=ft.border.only(right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
-        root = ft.Row([sidebar, _web(page, PANTALLA[4:])], expand=True, spacing=0,
+        # Sidebar real de la app (sin acciones) con "Descarga Web" activa.
+        from app.ui.components.sidebar import AppSidebar
+
+        sidebar = AppSidebar(page)
+        sidebar.set_active("web_download")
+        root = ft.Row([sidebar.container, _web(page, PANTALLA[4:])], expand=True, spacing=0,
                       vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         page.bgcolor = ft.Colors.SURFACE
     elif PANTALLA.startswith("update_"):

@@ -12,6 +12,18 @@ import flet as ft
 
 from app.config.settings import APP_VERSION
 from app.ui.components.alert_dialog import AlertDialog
+from app.ui.design import tokens as t
+
+# Estilo de los ítems: activo = fondo tenue + texto azul + indicador lateral.
+_ACTIVO_BG = ft.Colors.with_opacity(0.08, ft.Colors.PRIMARY)
+_HOVER_BG = ft.Colors.with_opacity(0.05, ft.Colors.ON_SURFACE)
+
+
+def _colores_item(activo: bool):
+    """(texto/ícono, fondo, peso) de un ítem de navegación."""
+    if activo:
+        return ft.Colors.PRIMARY, _ACTIVO_BG, ft.FontWeight.W_600
+    return ft.Colors.ON_SURFACE_VARIANT, None, ft.FontWeight.W_500
 
 
 class AppSidebar:
@@ -57,6 +69,7 @@ class AppSidebar:
         self._nav_items: dict[str, ft.Container] = {}
         self._nav_icons: dict[str, ft.Icon] = {}
         self._nav_texts: dict[str, ft.Text] = {}
+        self._nav_indicators: dict[str, ft.Container] = {}
 
         # Botón / Card de Glosas (para flash de guía)
         self._glosas_card: ft.Card | None = None
@@ -73,30 +86,43 @@ class AppSidebar:
         is_active: bool = False,
     ) -> ft.Container:
         """Crea un elemento interactivo de navegación para el sidebar."""
-        fg = ft.Colors.ON_PRIMARY_CONTAINER if is_active else ft.Colors.ON_SURFACE
-        bg = ft.Colors.PRIMARY_CONTAINER if is_active else None
-        weight = ft.FontWeight.W_600 if is_active else ft.FontWeight.W_400
+        fg, bg, weight = _colores_item(is_active)
 
         icon_ctrl = ft.Icon(icon, size=18, color=fg)
-        text_ctrl = ft.Text(label, size=13, weight=weight, color=fg, no_wrap=True)
+        text_ctrl = ft.Text(label, size=t.TEXT_MD, weight=weight, color=fg, no_wrap=True)
+        indicador = ft.Container(
+            width=3, height=16, border_radius=2,
+            bgcolor=ft.Colors.PRIMARY if is_active else None,
+        )
 
         self._nav_icons[key] = icon_ctrl
         self._nav_texts[key] = text_ctrl
+        self._nav_indicators[key] = indicador
 
         def _handle_click(e):
             if on_click:
                 on_click()
 
+        def _handle_hover(e):
+            if self.current_active_key == key:
+                return
+            item.bgcolor = _HOVER_BG if e.data == "true" else None
+            try:
+                item.update()
+            except Exception:
+                pass
+
         item = ft.Container(
             content=ft.Row([
+                indicador,
                 icon_ctrl,
                 text_ctrl,
             ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.padding.symmetric(horizontal=12, vertical=8),
-            border_radius=8,
+            padding=ft.padding.only(left=0, right=10, top=7, bottom=7),
+            border_radius=t.RADIUS_MD,
             bgcolor=bg,
-            ink=True,
             on_click=_handle_click,
+            on_hover=_handle_hover,
         )
 
         self._nav_items[key] = item
@@ -106,12 +132,12 @@ class AppSidebar:
         """Crea un encabezado sutil de categoria en el sidebar."""
         return ft.Container(
             content=ft.Text(
-                title,
-                size=10,
-                weight=ft.FontWeight.W_700,
-                color=ft.Colors.ON_SURFACE_VARIANT,
+                title.capitalize(),
+                size=t.TEXT_XS,
+                weight=ft.FontWeight.W_600,
+                color=ft.Colors.OUTLINE,
             ),
-            padding=ft.padding.only(left=12, top=8, bottom=2),
+            padding=ft.padding.only(left=13, top=14, bottom=4),
         )
 
     def _build(self) -> ft.Container:
@@ -119,9 +145,13 @@ class AppSidebar:
         # 1. Cabecera institucional
         sidebar_brand = ft.Container(
             content=ft.Row([
-                ft.Icon(ft.Icons.LOCAL_HOSPITAL, size=26, color=ft.Colors.PRIMARY),
+                ft.Container(
+                    ft.Icon(ft.Icons.LOCAL_HOSPITAL, size=18, color=ft.Colors.ON_PRIMARY),
+                    bgcolor=ft.Colors.PRIMARY, border_radius=t.RADIUS_MD, width=30, height=30,
+                    alignment=ft.alignment.center,
+                ),
                 ft.Column([
-                    ft.Text("Glosaap", size=17, weight=ft.FontWeight.BOLD),
+                    ft.Text("Glosaap", size=t.TEXT_BASE, weight=ft.FontWeight.W_700),
                     ft.Text("Clinica La Concepcion", size=11, color=ft.Colors.ON_SURFACE_VARIANT),
                 ], spacing=1),
             ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -163,7 +193,10 @@ class AppSidebar:
             on_click=self.on_glosas_click,
         )
         self._glosas_btn = btn_glosas
-        self._glosas_card = ft.Card(content=btn_glosas, elevation=0, color=None, margin=0)
+        self._glosas_card = ft.Card(
+            content=btn_glosas, elevation=0, color=ft.Colors.TRANSPARENT,
+            shadow_color=ft.Colors.TRANSPARENT, surface_tint_color=ft.Colors.TRANSPARENT, margin=0,
+        )
 
         btn_web = self._create_nav_item(
             key="web",
@@ -250,9 +283,8 @@ class AppSidebar:
 
         sidebar_content = ft.Column([
             sidebar_brand,
-            ft.Divider(height=1),
             nav_scroll_area,
-            ft.Divider(height=1),
+            ft.Divider(height=1, thickness=1, color=t.BORDER),
             self._create_section_header("SISTEMA"),
             btn_settings,
             btn_guide,
@@ -263,9 +295,9 @@ class AppSidebar:
         return ft.Container(
             content=sidebar_content,
             width=240,
-            bgcolor=ft.Colors.SURFACE_CONTAINER_LOW if hasattr(ft.Colors, "SURFACE_CONTAINER_LOW") else ft.Colors.SURFACE,
-            border=ft.border.only(right=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)),
-            padding=ft.padding.all(6),
+            bgcolor=ft.Colors.SURFACE,
+            border=ft.border.only(right=ft.BorderSide(t.BORDER_WIDTH, t.BORDER)),
+            padding=ft.padding.symmetric(horizontal=8, vertical=6),
         )
 
     def set_active(self, view_name: str) -> None:
@@ -290,11 +322,11 @@ class AppSidebar:
 
         for key, item in self._nav_items.items():
             is_active = (key == target_key)
-            fg = ft.Colors.ON_PRIMARY_CONTAINER if is_active else ft.Colors.ON_SURFACE
-            bg = ft.Colors.PRIMARY_CONTAINER if is_active else None
-            weight = ft.FontWeight.W_600 if is_active else ft.FontWeight.W_400
+            fg, bg, weight = _colores_item(is_active)
 
             item.bgcolor = bg
+            if key in self._nav_indicators:
+                self._nav_indicators[key].bgcolor = ft.Colors.PRIMARY if is_active else None
             if key in self._nav_icons:
                 self._nav_icons[key].color = fg
             if key in self._nav_texts:
@@ -310,7 +342,7 @@ class AppSidebar:
         """Efecto flash en 'Gestion de Glosas' para el tour interactivo."""
         card = self._glosas_card
         btn = self._glosas_btn
-        prev_color = getattr(card, "color", None) if card else None
+        prev_color = getattr(card, "color", None) if card else None  # TRANSPARENT
         prev_bg = getattr(btn, "bgcolor", None) if btn else None
 
         def apply():

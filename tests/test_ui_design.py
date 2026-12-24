@@ -140,3 +140,66 @@ def test_omitir_version_cierra_banner(monkeypatch, tmp_path):
     dlg._on_skip_version(None, rel)
     assert ud.is_version_skipped("2.0.0")
     assert not host.visible and dlg._dialog is None
+
+
+def test_constrained_limita_y_respeta_minimo():
+    k = c.Constrained(ft.Text("x"), max_width=1000, reserve=300)
+    k.fit(2000)
+    assert k.inner.width == 1000
+    k.fit(900)
+    assert k.inner.width == 600
+    k.fit(400)
+    assert k.inner.width == 320  # mínimo legible
+    k.fit(None)  # sin ancho conocido: no cambia
+    assert k.inner.width == 320
+
+
+def test_constrained_bind_encadena_on_resized():
+    llamadas = []
+    page = MagicMock()
+    page.width = 1800
+    page.on_resized = lambda e: llamadas.append(e)
+    c.Constrained._page_enganchada = None
+    k = c.Constrained(ft.Text("x"), max_width=1100, reserve=0)
+    c.Constrained.bind(page)
+    assert k.inner.width == 1100
+    evento = MagicMock(width=700)
+    page.on_resized(evento)
+    assert llamadas == [evento] and k.inner.width == 700
+    c.Constrained._instancias.remove(k)
+
+
+def test_banner_apilado_pone_acciones_bajo_el_texto():
+    boton = c.primary_button("Seguir")
+    inline = c.banner("T", "m", "warning", [boton])
+    apilado = c.banner("T", "m", "warning", [c.primary_button("Seguir")], stacked=True)
+    assert boton in inline.content.controls[2].controls
+    assert apilado.content.controls[2].controls == []
+    assert len(apilado.content.controls[1].controls) == 3  # título, mensaje y acciones
+
+
+def test_stepper_muestra_texto_de_estado():
+    s = c.Stepper([("a", "A"), ("b", "B")], horizontal=True)
+    s.set("a", c.STEP_ERROR)
+    fila = s.control.controls[0]
+    textos = fila.controls[1].controls
+    assert textos[1].value == c.STEP_TEXT[c.STEP_ERROR]
+    assert len(s.control.controls) == 3  # 2 pasos + 1 conector
+
+
+def test_terminar_con_error_muestra_aviso(vista):
+    vista._iniciar(EPS_NUEVA, "Iniciando")
+    vista._terminar(EPS_NUEVA, False, "Timeout del portal.")
+    panel = vista.paneles[EPS_NUEVA]
+    assert panel.stepper.states["login"] == c.STEP_ERROR
+    assert len(panel.notice_holder.controls) == 1
+
+
+def test_sidebar_activo_discreto():
+    from app.ui.components.sidebar import AppSidebar
+
+    sb = AppSidebar(MagicMock())
+    sb.set_active("web_download")
+    assert sb._nav_indicators["web"].bgcolor == ft.Colors.PRIMARY
+    assert sb._nav_indicators["dashboard"].bgcolor is None
+    assert sb._nav_texts["web"].color == ft.Colors.PRIMARY

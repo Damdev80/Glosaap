@@ -23,10 +23,17 @@ SPACE_LG = 16
 SPACE_XL = 24
 SPACE_2XL = 32
 
-# Radios
-RADIUS_SM = 6
-RADIUS_MD = 8
-RADIUS_LG = 12
+# Radios (sobrios: nada de tarjetas muy redondeadas)
+RADIUS_SM = 4
+RADIUS_MD = 6
+RADIUS_LG = 8
+
+# Bordes: un solo tono para todas las divisiones
+BORDER = ft.Colors.OUTLINE_VARIANT
+BORDER_WIDTH = 1
+
+# Ancho máximo del contenido (formularios no se estiran en pantallas anchas)
+CONTENT_MAX_WIDTH = 1180
 
 # Tipografía
 TEXT_XS = 11
@@ -63,10 +70,6 @@ def tint(color: str, opacity: float = 0.10) -> str:
     return ft.Colors.with_opacity(opacity, color)
 
 
-def shadow_sm() -> ft.BoxShadow:
-    return ft.BoxShadow(
-        spread_radius=0,
-        blur_radius=12,
-        color=ft.Colors.with_opacity(0.06, ft.Colors.BLACK),
-        offset=ft.Offset(0, 2),
-    )
+def shadow_sm() -> None:
+    """Sin sombras: la separación la dan el fondo y un borde fino."""
+    return None
