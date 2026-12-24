@@ -296,6 +296,73 @@ def text_input(
     )
 
 
+def date_input(label: str, fmt: str = "%Y-%m-%d", expand: bool | int = False, **kw: Any) -> ft.TextField:
+    """Campo de fecha: se elige en un calendario (no se escribe).
+
+    ``value`` queda como texto con ``fmt`` (o vacío), igual que un campo normal,
+    así la lógica que lo lee no cambia. Clic en el campo o en el ícono abre el
+    calendario; la ✕ lo deja vacío.
+    """
+    hoy = datetime.now()
+    picker = ft.DatePicker(
+        first_date=datetime(2015, 1, 1),
+        last_date=datetime(hoy.year + 1, 12, 31),
+        help_text=label,
+        cancel_text="Cancelar",
+        confirm_text="Aceptar",
+    )
+    campo = text_input(label, "Seleccionar fecha", expand=expand, read_only=True, **kw)
+    campo.mouse_cursor = ft.MouseCursor.CLICK
+    limpiar = ft.IconButton(
+        icon=ft.Icons.CLOSE_ROUNDED, icon_size=16, tooltip="Quitar fecha", visible=False,
+        style=ft.ButtonStyle(padding=4), width=30, height=30,
+    )
+
+    def _refrescar():
+        limpiar.visible = bool(campo.value)
+        try:
+            campo.update()
+        except Exception:
+            pass
+
+    def abrir(e=None):
+        try:
+            picker.value = datetime.strptime(campo.value, fmt) if campo.value else None
+        except ValueError:
+            picker.value = None
+        page = campo.page or getattr(e, "page", None)
+        if page is not None:
+            page.open(picker)
+
+    def elegido(e):
+        if picker.value:
+            campo.value = picker.value.strftime(fmt)
+            _refrescar()
+
+    def quitar(e):
+        campo.value = ""
+        _refrescar()
+
+    picker.on_change = elegido
+    limpiar.on_click = quitar
+    campo.on_click = abrir
+    campo.suffix_icon = ft.Row(  # suffix_icon: visible siempre, no solo con foco
+        [
+            limpiar,
+            ft.IconButton(
+                icon=ft.Icons.CALENDAR_MONTH_OUTLINED, icon_size=18, tooltip="Elegir fecha",
+                on_click=abrir, style=ft.ButtonStyle(padding=4), width=30, height=30,
+            ),
+        ],
+        spacing=0,
+        tight=True,
+    )
+    campo.date_picker = picker  # para pruebas y para fijar valores desde código
+    campo.date_format = fmt
+    campo.refresh_date = _refrescar
+    return campo
+
+
 def dropdown(label: str, options: Sequence[tuple[str, str]], value: str | None = None, **kw: Any):
     return ft.Dropdown(
         label=label,

@@ -203,3 +203,35 @@ def test_sidebar_activo_discreto():
     assert sb._nav_indicators["web"].bgcolor == ft.Colors.PRIMARY
     assert sb._nav_indicators["dashboard"].bgcolor is None
     assert sb._nav_texts["web"].color == ft.Colors.PRIMARY
+
+
+def test_date_input_elige_formatea_y_limpia():
+    from datetime import datetime
+
+    from app.service.web_scraper.fomag_scraper import parse_fecha
+
+    campo = c.date_input("Desde", "%Y/%m/%d")
+    assert campo.read_only and campo.value in (None, "")
+    campo.date_picker.value = datetime(2026, 3, 5)
+    campo.date_picker.on_change(None)
+    assert campo.value == "2026/03/05"
+    limpiar = campo.suffix_icon.controls[0]
+    assert limpiar.visible
+    limpiar.on_click(None)
+    assert campo.value == "" and not limpiar.visible
+
+    iso = c.date_input("Hasta")
+    iso.date_picker.value = datetime(2026, 12, 1)
+    iso.date_picker.on_change(None)
+    assert parse_fecha(iso.value) == parse_fecha("2026-12-01")
+
+
+def test_date_input_abre_calendario_con_valor_actual():
+    from datetime import datetime
+
+    page = MagicMock()
+    campo = c.date_input("Desde")
+    campo.value = "2026-02-10"
+    campo.on_click(MagicMock(page=page))
+    page.open.assert_called_once_with(campo.date_picker)
+    assert campo.date_picker.value == datetime(2026, 2, 10)

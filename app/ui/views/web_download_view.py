@@ -279,8 +279,8 @@ class WebDownloadView:
         self.familiar_nit = c.text_input("NIT de la IPS", "Ej: 830510991")
         self.familiar_usuario = c.text_input("Usuario")
         self.familiar_password = c.text_input("Contraseña", password=True)
-        self.familiar_fecha_inicio = c.text_input("Desde", "AAAA/MM/DD", expand=True)
-        self.familiar_fecha_fin = c.text_input("Hasta", "AAAA/MM/DD", expand=True)
+        self.familiar_fecha_inicio = c.date_input("Desde", "%Y/%m/%d", expand=True)
+        self.familiar_fecha_fin = c.date_input("Hasta", "%Y/%m/%d", expand=True)
         self.familiar_remember = c.checkbox("Recordar credenciales")
         self.familiar_forget_btn = c.ghost_button(
             "Olvidar guardadas", self._confirm_forget_familiar, icon=ft.Icons.DELETE_OUTLINE
@@ -308,8 +308,8 @@ class WebDownloadView:
         # ---------- Fomag ----------
         self.fomag_usuario = c.text_input("Usuario", "usuario@fomag.com")
         self.fomag_password = c.text_input("Contraseña", password=True)
-        self.fomag_fecha_inicio = c.text_input("Desde", "AAAA-MM-DD", expand=True)
-        self.fomag_fecha_fin = c.text_input("Hasta", "AAAA-MM-DD", expand=True)
+        self.fomag_fecha_inicio = c.date_input("Desde", expand=True)
+        self.fomag_fecha_fin = c.date_input("Hasta", expand=True)
         self.fomag_remember = c.checkbox("Recordar credenciales")
         self.fomag_forget_btn = c.ghost_button(
             "Olvidar guardadas", self._confirm_forget_fomag, icon=ft.Icons.DELETE_OUTLINE
@@ -352,8 +352,8 @@ class WebDownloadView:
             value="ambos",
             expand=True,
         )
-        self.nueva_eps_fecha_inicio = c.text_input("Desde (radicación)", "AAAA-MM-DD", expand=True)
-        self.nueva_eps_fecha_fin = c.text_input("Hasta (radicación)", "AAAA-MM-DD", expand=True)
+        self.nueva_eps_fecha_inicio = c.date_input("Desde (radicación)", expand=True)
+        self.nueva_eps_fecha_fin = c.date_input("Hasta (radicación)", expand=True)
         self.nueva_eps_unificar = c.checkbox(
             "Unificar y generar Objeciones (intermedio para revisión)", value=True
         )

@@ -6,6 +6,14 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.20.1] - 2026-12-24
+
+### 🎨 Interfaz
+- **Fechas con calendario:** los campos Desde y Hasta de Nueva EPS, Fomag y Familiar ya no se escriben. Se elige la fecha en un calendario (clic en el campo o en el ícono) y la ✕ la quita; vacío sigue significando el periodo por defecto. Cada campo guarda el formato que espera su portal (`AAAA-MM-DD`, o `AAAA/MM/DD` en Familiar).
+- Nuevo componente reutilizable `date_input` en `app/ui/design`.
+
+---
+
 ## [0.20.0] - 2026-12-24
 
 ### 🎨 Interfaz (rediseño, empezando por Descarga Web de Nueva EPS)
