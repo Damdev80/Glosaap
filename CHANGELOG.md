@@ -6,6 +6,18 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.21.0] - 2026-12-24
+
+### 🧾 Nueva EPS — nueva regla antes del intermedio
+- **CUPS repetido con otro concepto que explica la diferencia:** si una factura suma más que su valor de objeción en radicación y un `codigo_servicio` aparece varias veces con conceptos distintos, se eliminan las filas sobrantes cuya suma es justo la diferencia (±1 peso). Su `codigo_glosa` y su nota aclaratoria pasan a la fila que queda del mismo CUPS (`1101 // 1203`).
+  - Ejemplo: 890201 · 1101 · 80.000 + 890201 · 1203 · 50.000 + 993501 · 1101 · 50.000 con radicación de 130.000 da 890201 · 1101 // 1203 · 80.000 y 993501 · 1101 · 50.000. La factura queda `CONCILIADA_TRAS_UNIFICAR` y no va al intermedio.
+  - Admite varios CUPS repetidos a la vez y conserva siempre al menos una fila por CUPS.
+  - Si no hay forma de cuadrar, o hay varias formas distintas, la factura no se toca y sigue yendo al intermedio para revisión.
+  - El `codigo_servicio` no cambia, así que la homologación es la misma. Las filas unificadas quedan marcadas como `DUPLICADO_DIFERENCIA_UNIFICADO`.
+  - La regla anterior (mismo CUPS y mismo valor) sigue igual.
+
+---
+
 ## [0.20.1] - 2026-12-24
 
 ### 🎨 Interfaz

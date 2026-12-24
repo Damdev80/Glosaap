@@ -1,6 +1,7 @@
 """Procesador de glosas para Nueva EPS (SABI): validacion cruzada, cascada SQL, homologador y Objeciones."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -478,6 +479,10 @@ class NuevaEpsProcessor(BaseProcessor):
                 kept_rows.append(base)
 
             sum_final = round(sum(float(r["_val_num"]) for r in kept_rows), 2)
+            if sum_final - val_obj > 1.0:
+                # Regla: el CUPS repetido con otro concepto que vale lo mismo que la diferencia sobra.
+                kept_rows = self._unificar_por_diferencia(kept_rows, sum_final - val_obj)
+                sum_final = round(sum(float(r["_val_num"]) for r in kept_rows), 2)
             unified_rows.extend(kept_rows)
             validation_rows.append(
                 {
@@ -801,6 +806,73 @@ class NuevaEpsProcessor(BaseProcessor):
     # ------------------------------------------------------------------
     # Proceso en 2 pasos: intermedio para revision manual -> Objeciones
     # ------------------------------------------------------------------
+    # Límite de filas candidatas por factura para buscar combinaciones (2^12 = 4096).
+    _MAX_CANDIDATOS_DIFERENCIA = 12
+
+    @staticmethod
+    def _unificar_por_diferencia(rows: list[dict[str, Any]], diferencia: float) -> list[dict[str, Any]]:
+        """Quita las filas de un CUPS repetido (con otro concepto) cuyo valor explica la diferencia.
+
+        Una factura que suma más que su radicación suele tener un ``codigo_servicio``
+        glosado dos veces por conceptos distintos. Se buscan las filas sobrantes de
+        esos CUPS repetidos (siempre queda al menos una por CUPS) cuya suma es la
+        diferencia (±1 peso). Si hay una sola forma de cuadrar, se eliminan y su
+        ``codigo_glosa`` y nota pasan a la fila que queda del mismo CUPS. Si no hay
+        ninguna o hay varias distintas, la factura no se toca (va a revisión).
+        """
+        def _cups(r: dict[str, Any]) -> str:
+            return str(r.get("codigo_servicio") or "").strip().upper()
+
+        grupos: dict[str, list[int]] = {}
+        for i, r in enumerate(rows):
+            if _cups(r):
+                grupos.setdefault(_cups(r), []).append(i)
+        repetidos = {k: v for k, v in grupos.items() if len(v) > 1}
+        candidatos = [i for idxs in repetidos.values() for i in idxs]
+        if not candidatos or len(candidatos) > NuevaEpsProcessor._MAX_CANDIDATOS_DIFERENCIA:
+            return rows
+
+        soluciones: dict[tuple, tuple[int, ...]] = {}
+        for n in range(1, len(candidatos) + 1):
+            for combo in itertools.combinations(candidatos, n):
+                total = sum(float(rows[i]["_val_num"]) for i in combo)
+                if abs(total - diferencia) > 1.0:
+                    continue
+                quitados = set(combo)
+                if any(all(i in quitados for i in idxs) for idxs in repetidos.values()):
+                    continue  # cada CUPS conserva al menos una fila
+                # Dos combinaciones con los mismos valores por CUPS dan el mismo resultado.
+                firma = tuple(sorted(
+                    (k, tuple(sorted(round(float(rows[i]["_val_num"]), 2) for i in idxs if i in quitados)))
+                    for k, idxs in repetidos.items()
+                ))
+                soluciones.setdefault(firma, combo)
+            if len(soluciones) > 1:
+                return rows  # ambiguo: lo decide Cartera en el intermedio
+        if len(soluciones) != 1:
+            return rows
+
+        quitados = set(next(iter(soluciones.values())))
+        resultado = [dict(r) for r in rows]
+        for idxs in repetidos.values():
+            destino = next(i for i in idxs if i not in quitados)
+            base = resultado[destino]
+            cods = [c for c in str(base.get("codigo_glosa") or "").split(" // ") if c.strip()]
+            notas = [n for n in str(base.get("descripcion_nota_aclaratoria") or "").split(" // ") if n.strip()]
+            movidos = [i for i in idxs if i in quitados]
+            for i in movidos:
+                c = str(rows[i].get("codigo_glosa") or "").strip()
+                n = str(rows[i].get("descripcion_nota_aclaratoria") or "").strip()
+                if c and c not in cods:
+                    cods.append(c)
+                if n and n not in notas:
+                    notas.append(n)
+            if movidos:
+                base["codigo_glosa"] = " // ".join(cods)
+                base["descripcion_nota_aclaratoria"] = " // ".join(notas)
+                base["estado_validacion_factura"] = "DUPLICADO_DIFERENCIA_UNIFICADO"
+        return [r for i, r in enumerate(resultado) if i not in quitados]
+
     def preparar_revision(self, file_paths: list[str], output_dir: str) -> dict[str, Any]:
         """Paso 1: valida, aparta las facturas conciliadas y deja el intermedio.
 
