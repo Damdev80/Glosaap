@@ -159,6 +159,59 @@ _SQL_MOTIVO_CODE_EXPR = (
 _SQL_ES_DEVOLUCION = "(con.CCOTIPCON = 1 OR COALESCE(rec.CROESTCXC, -1) = 0)"
 _SQL_ES_GLOSA = f"NOT {_SQL_ES_DEVOLUCION}"
 
+# Glosas del periodo (renglón por renglón) para Respuestas y Pendientes. Mismo
+# universo que el informe de glosas: concepto de glosa y recepción que no es
+# "Factura devuelta". Lleva 2 parámetros (desde, hasta exclusivo) y va primero.
+_SQL_GLOSAS_PERIODO_CTE = (
+    "glosas_periodo AS (\n"
+    "    SELECT det.OID AS det_oid\n"
+    "    FROM CRNRECOBJC rec WITH (NOLOCK)\n"
+    "    INNER JOIN CRNDOCUME doc WITH (NOLOCK)  ON doc.OID = rec.OID AND doc.CDTIPDOC = 1\n"
+    "    INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID\n"
+    "    INNER JOIN CRNCONOBJ con WITH (NOLOCK)  ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON = 0\n"
+    "    WHERE rec.CROESTADO = 1\n"
+    "      AND COALESCE(rec.CROESTCXC, -1) <> 0\n"
+    "      AND rec.CROFECOBJ >= ?\n"
+    "      AND rec.CROFECOBJ < ?\n"
+    ")"
+)
+
+# Última respuesta confirmada (CROESTADO = 1) de cada renglón glosado del periodo.
+_SQL_RESPUESTAS_CTE = (
+    "respuestas AS (\n"
+    "    SELECT x.det_oid, x.aceptado, x.nota_credito, x.tra_oid\n"
+    "    FROM (\n"
+    "        SELECT g.det_oid,\n"
+    "               tdet.CTDVALOBJ    AS aceptado,\n"
+    "               tdet.CTDVALAFENOT AS nota_credito,\n"
+    "               tra.OID           AS tra_oid,\n"
+    "               ROW_NUMBER() OVER (PARTITION BY g.det_oid\n"
+    "                                  ORDER BY tdoc.CDFECDOC DESC, tra.OID DESC) AS rn\n"
+    "        FROM glosas_periodo g\n"
+    "        INNER JOIN CRNTRAOBJD tdet WITH (NOLOCK) ON tdet.CRNRECOBJD = g.det_oid\n"
+    "        INNER JOIN CRNTRAOBJC tra WITH (NOLOCK)  ON tra.OID = tdet.CRNTRAOBJC AND tra.CROESTADO = 1\n"
+    "        INNER JOIN CRNDOCUME tdoc WITH (NOLOCK)  ON tdoc.OID = tra.OID\n"
+    "    ) x\n"
+    "    WHERE x.rn = 1\n"
+    ")"
+)
+
+# Renglón glosado (alias g) sin ninguna respuesta confirmada.
+_SQL_SIN_RESPUESTA = (
+    "NOT EXISTS (\n"
+    "                  SELECT 1 FROM CRNTRAOBJD tdet WITH (NOLOCK)\n"
+    "                  INNER JOIN CRNTRAOBJC tra WITH (NOLOCK) ON tra.OID = tdet.CRNTRAOBJC AND tra.CROESTADO = 1\n"
+    "                  WHERE tdet.CRNRECOBJD = g.det_oid\n"
+    "              )"
+)
+
+# Aceptado acotado entre 0 y el valor glosado del renglón.
+_SQL_ACEPTADO_ACOTADO = (
+    "CASE WHEN resp.aceptado IS NULL OR resp.aceptado < 0 THEN 0\n"
+    "                     WHEN resp.aceptado > ISNULL(det.CROVALOBJ, 0) THEN ISNULL(det.CROVALOBJ, 0)\n"
+    "                     ELSE resp.aceptado END"
+)
+
 DGH_GLOSAS_BASE_SQL = f"""
 SELECT
     doc.CDCONSEC            AS NumeroGlosaInterno,

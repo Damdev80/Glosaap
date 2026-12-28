@@ -448,13 +448,13 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
         try:
             cur = conn.cursor()
 
-            # 1. Inventario acumulado pendiente (recepciones confirmadas sin tramite confirmado/radicado)
+            # 1. Pendientes: renglones de glosa del periodo sin ninguna respuesta confirmada
             sql_pend_tot = queries._build_pendientes_total_sql(ent_clause)
-            cur.execute(sql_pend_tot, ent_params)
+            cur.execute(sql_pend_tot, range_params + ent_params)
             row_tot = cur.fetchone() or (0, 0, 0, 0)
 
             sql_pend_list = queries._build_pendientes_sql(ent_clause)
-            cur.execute(sql_pend_list, ent_params)
+            cur.execute(sql_pend_list, range_params + ent_params)
             pendientes = mapping.pendientes(cur.fetchall())
 
             # Cartera CXC en estado objetada/devuelta/ratificada (CXCESTCAR IN (3, 10, 11, 13))
@@ -462,7 +462,7 @@ class DghSqlGlosasProvider(queries._QueryBuilders):
             cur.execute(sql_cxc_est, ent_params)
             por_estado_cxc = mapping.estado_cxc(cur.fetchall())
 
-            # 2. Tramites / Aceptadas / Levantadas en el periodo (CRNTRAOBJC CDTIPDOC=2 + CRNTRAOBJD + CROVALLEV)
+            # 2. Respuestas: glosas del periodo con su última respuesta confirmada (aceptado acotado)
             sql_tra_cc = queries._build_tramites_centro_costo_sql(ent_clause)
             cur.execute(sql_tra_cc, range_params + ent_params)
             por_centro_costo = mapping.tramites_centro_costo(cur.fetchall())

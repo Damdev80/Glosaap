@@ -167,17 +167,17 @@ export function GestionResultadosView({
           subtitle={`${formatInt(invRes?.total_recepciones_pendientes ?? 0)} recepciones · ${formatInt(invRes?.total_facturas_pendientes ?? 0)} facturas`}
           icon={<Clock className="h-4 w-4 text-amber-500" />}
           accentTone="amber"
-          exactTooltip={`Acumulado histórico de glosas y devoluciones confirmadas que aún no tienen trámite o respuesta radicada. Valor exacto: ${formatCop(invRes?.valor_total_pendiente ?? 0)}`}
+          exactTooltip={`Renglones de glosa del periodo que aún no tienen ninguna respuesta confirmada. Valor exacto: ${formatCop(invRes?.valor_total_pendiente ?? 0)}`}
           critical
         />
         <KpiCard
           label="Vencimiento Pendiente (15d)"
           value={invRes?.vencidas_pendientes ?? 0}
           formatter={(n: number) => formatInt(Math.round(n))}
-          subtitle={`Por vencer: ${formatInt(invRes?.por_vencer_pendientes ?? 0)} · sin trámite radicado`}
+          subtitle={`Por vencer: ${formatInt(invRes?.por_vencer_pendientes ?? 0)} · sin respuesta confirmada`}
           icon={<AlertTriangle className="h-4 w-4 text-rose-500" />}
           accentTone="rose"
-          exactTooltip="Recepciones pendientes sin trámite cuya fecha de glosa supera o está a 3 días o menos de cumplir los 15 días hábiles en Colombia."
+          exactTooltip="Recepciones del periodo con renglones sin respuesta cuya fecha de glosa supera o está a 3 días o menos de cumplir los 15 días hábiles en Colombia."
         />
         <KpiCard
           label="Objeciones aceptadas (pérdida)"
@@ -186,7 +186,7 @@ export function GestionResultadosView({
           subtitle={`Tasa aceptación: ${formatPct(acepRes?.tasa_aceptacion_pct ?? 0)} · NC: ${formatCopCompact(acepRes?.valor_nota_credito ?? 0)}`}
           icon={<Scale className="h-4 w-4 text-rose-500" />}
           accentTone="rose"
-          exactTooltip={`Suma de valores aceptados en trámites de respuesta confirmados y notas crédito aplicadas dentro del periodo. Valor exacto: ${formatCop(acepRes?.valor_aceptado ?? 0)}`}
+          exactTooltip={`Glosas del periodo: valor aceptado en la última respuesta confirmada de cada renglón, sin superar lo glosado. Valor exacto: ${formatCop(acepRes?.valor_aceptado ?? 0)}`}
         />
         <KpiCard
           label="Levantadas y Conciliadas"

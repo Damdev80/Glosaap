@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .expressions import (
+    _SQL_ACEPTADO_ACOTADO,
     _SQL_CODIGO_SERVICIO_EXPR,
     _SQL_CUM_EXPR,
     _SQL_ENTIDAD_FULL_JOINS,
@@ -11,11 +12,14 @@ from .expressions import (
     _SQL_ENTIDAD_TRAIL_JOINS,
     _SQL_ES_DEVOLUCION,
     _SQL_ES_GLOSA,
+    _SQL_GLOSAS_PERIODO_CTE,
     _SQL_IUM_EXPR,
     _SQL_MOTIVO_CODE_EXPR,
     _SQL_NIT_EXPR,
     _SQL_PLAN_EXPR,
+    _SQL_RESPUESTAS_CTE,
     _SQL_SERVICIO_JOINS,
+    _SQL_SIN_RESPUESTA,
     _SQL_TIPO_SERVICIO_EXPR,
 )
 
@@ -263,36 +267,34 @@ def _build_estado_cartera_sql(cantidad: int) -> str:
 
 
 def _build_pendientes_total_sql(ent_clause: str) -> str:
+    """Renglones de glosa del periodo sin ninguna respuesta confirmada."""
     return f"""
+            WITH {_SQL_GLOSAS_PERIODO_CTE}
             SELECT
                 COUNT(DISTINCT rec.OID)  AS TotalRecepciones,
                 COUNT(DISTINCT cxc.CXCDOCUME) AS TotalFacturas,
                 COUNT(*)                 AS TotalItems,
                 SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorPendiente
-            FROM CRNRECOBJC rec WITH (NOLOCK)
-            INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
-            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
-            INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
+            FROM glosas_periodo g
+            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = g.det_oid
+            INNER JOIN CRNRECOBJC rec WITH (NOLOCK) ON rec.OID = det.CRNRECOBJC
             {_SQL_ENTIDAD_FULL_JOINS}
-            WHERE rec.CROESTADO = 1
-              AND NOT EXISTS (
-                  SELECT 1 FROM CRNTRAOBJC tra WITH (NOLOCK)
-                  WHERE tra.CRNRECOBJC = rec.OID AND tra.CROESTADO IN (1, 3)
-              )
+            WHERE {_SQL_SIN_RESPUESTA}
               {ent_clause}
             """
 
 
 def _build_pendientes_sql(ent_clause: str) -> str:
+    """Listado por documento de los renglones de glosa del periodo sin respuesta confirmada."""
     return f"""
+            WITH {_SQL_GLOSAS_PERIODO_CTE}
             SELECT TOP 150
                 doc.CDCONSEC             AS NumeroGlosaInterno,
                 cxc.CXCDOCUME            AS NumeroFactura,
                 rec.CROFECOBJ            AS FechaGlosa,
                 {_SQL_NIT_EXPR}          AS NitEntidad,
                 {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
-                CASE WHEN MAX(CASE WHEN {_SQL_ES_DEVOLUCION} THEN 1 ELSE 0 END) = 1
-                     THEN 'Devolucion' ELSE 'Glosa' END AS TipoObjecion,
+                'Glosa'                  AS TipoObjecion,
                 CASE rec.CROESTCXC
                     WHEN 0 THEN 'Factura Devuelta'
                     WHEN 1 THEN 'Glosa Inicial'
@@ -301,16 +303,12 @@ def _build_pendientes_sql(ent_clause: str) -> str:
                 END AS EstadoObjecionCXC,
                 COUNT(*)                 AS ItemsPendientes,
                 SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorPendiente
-            FROM CRNRECOBJC rec WITH (NOLOCK)
-            INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID AND doc.CDTIPDOC = 1
-            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.CRNRECOBJC = rec.OID
-            INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
+            FROM glosas_periodo g
+            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = g.det_oid
+            INNER JOIN CRNRECOBJC rec WITH (NOLOCK) ON rec.OID = det.CRNRECOBJC
+            INNER JOIN CRNDOCUME doc WITH (NOLOCK) ON doc.OID = rec.OID
             {_SQL_ENTIDAD_FULL_JOINS}
-            WHERE rec.CROESTADO = 1
-              AND NOT EXISTS (
-                  SELECT 1 FROM CRNTRAOBJC tra WITH (NOLOCK)
-                  WHERE tra.CRNRECOBJC = rec.OID AND tra.CROESTADO IN (1, 3)
-              )
+            WHERE {_SQL_SIN_RESPUESTA}
               {ent_clause}
             GROUP BY
                 doc.CDCONSEC, cxc.CXCDOCUME, rec.CROFECOBJ,
@@ -335,28 +333,26 @@ def _build_estado_cxc_sql(ent_clause: str) -> str:
 
 
 def _build_tramites_centro_costo_sql(ent_clause: str) -> str:
+    """Glosas del periodo con su última respuesta confirmada, por centro de costo."""
     return f"""
+            WITH {_SQL_GLOSAS_PERIODO_CTE},
+            {_SQL_RESPUESTAS_CTE}
             SELECT
                 COALESCE(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C') AS CodigoCentroCosto,
                 COALESCE(NULLIF(LTRIM(RTRIM(cc.CCNOMBRE)), ''), 'SIN CENTRO DE COSTO') AS NombreCentroCosto,
-                COUNT(DISTINCT tra.OID)  AS Tramites,
+                COUNT(DISTINCT resp.tra_oid) AS Tramites,
                 COUNT(*)                 AS Items,
                 SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorObjetado,
-                SUM(ISNULL(tdet.CTDVALOBJ, 0)) AS ValorAceptado,
-                SUM(ISNULL(tdet.CTDVALAFENOT, 0)) AS ValorNotaCredito,
+                SUM({_SQL_ACEPTADO_ACOTADO}) AS ValorAceptado,
+                SUM(ISNULL(resp.nota_credito, 0)) AS ValorNotaCredito,
                 SUM(ISNULL(det.CROVALLEV, 0)) AS ValorLevantado
-            FROM CRNTRAOBJC tra WITH (NOLOCK)
-            INNER JOIN CRNDOCUME tdoc WITH (NOLOCK) ON tdoc.OID = tra.OID AND tdoc.CDTIPDOC = 2
-            INNER JOIN CRNTRAOBJD tdet WITH (NOLOCK) ON tdet.CRNTRAOBJC = tra.OID
-            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = tdet.CRNRECOBJD
+            FROM respuestas resp
+            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = resp.det_oid
             INNER JOIN CRNRECOBJC rec WITH (NOLOCK) ON rec.OID = det.CRNRECOBJC
-            INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
             {_SQL_ENTIDAD_FULL_JOINS}
             LEFT JOIN SLNSERPRO ser WITH (NOLOCK) ON ser.OID = det.SLNSERPRO
             LEFT JOIN CTNCENCOS cc WITH (NOLOCK) ON cc.OID = COALESCE(det.CTNCENCOS, ser.CTCENCOS1)
-            WHERE tra.CROESTADO IN (1, 3)
-              AND tdoc.CDFECCRE >= ?
-              AND tdoc.CDFECCRE < ?
+            WHERE 1=1
               {ent_clause}
             GROUP BY
                 COALESCE(NULLIF(LTRIM(RTRIM(cc.CCCODIGO)), ''), 'S/C'),
@@ -366,26 +362,24 @@ def _build_tramites_centro_costo_sql(ent_clause: str) -> str:
 
 
 def _build_tramites_entidad_sql(ent_clause: str) -> str:
+    """Glosas del periodo con su última respuesta confirmada, por entidad."""
     return f"""
+            WITH {_SQL_GLOSAS_PERIODO_CTE},
+            {_SQL_RESPUESTAS_CTE}
             SELECT
                 {_SQL_NIT_EXPR}          AS NitEntidad,
                 {_SQL_ENTIDAD_NOMBRE_EXPR} AS Entidad,
-                COUNT(DISTINCT tra.OID)  AS Tramites,
+                COUNT(DISTINCT resp.tra_oid) AS Tramites,
                 COUNT(*)                 AS Items,
                 SUM(ISNULL(det.CROVALOBJ, 0)) AS ValorObjetado,
-                SUM(ISNULL(tdet.CTDVALOBJ, 0)) AS ValorAceptado,
-                SUM(ISNULL(tdet.CTDVALAFENOT, 0)) AS ValorNotaCredito,
+                SUM({_SQL_ACEPTADO_ACOTADO}) AS ValorAceptado,
+                SUM(ISNULL(resp.nota_credito, 0)) AS ValorNotaCredito,
                 SUM(ISNULL(det.CROVALLEV, 0)) AS ValorLevantado
-            FROM CRNTRAOBJC tra WITH (NOLOCK)
-            INNER JOIN CRNDOCUME tdoc WITH (NOLOCK) ON tdoc.OID = tra.OID AND tdoc.CDTIPDOC = 2
-            INNER JOIN CRNTRAOBJD tdet WITH (NOLOCK) ON tdet.CRNTRAOBJC = tra.OID
-            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = tdet.CRNRECOBJD
+            FROM respuestas resp
+            INNER JOIN CRNRECOBJD det WITH (NOLOCK) ON det.OID = resp.det_oid
             INNER JOIN CRNRECOBJC rec WITH (NOLOCK) ON rec.OID = det.CRNRECOBJC
-            INNER JOIN CRNCONOBJ con WITH (NOLOCK) ON con.OID = det.CRNCONOBJ AND con.CCOTIPCON IN (0, 1)
             {_SQL_ENTIDAD_FULL_JOINS}
-            WHERE tra.CROESTADO IN (1, 3)
-              AND tdoc.CDFECCRE >= ?
-              AND tdoc.CDFECCRE < ?
+            WHERE 1=1
               {ent_clause}
             GROUP BY {_SQL_NIT_EXPR}, {_SQL_ENTIDAD_NOMBRE_EXPR}
             ORDER BY ValorAceptado DESC, ValorObjetado DESC

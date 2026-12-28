@@ -6,6 +6,27 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [0.22.0] - 2026-12-28
+
+### 📊 Gestión de glosas: mismo criterio que el tablero Glosapp
+- **Respuestas (aceptado):**
+  - Por cada renglón glosado se toma solo la **última respuesta confirmada** (`CROESTADO = 1`), y el aceptado se acota a entre 0 y el valor glosado.
+  - Antes se sumaban todas las respuestas (`CROESTADO` 1 y 3), así que un renglón respondido varias veces contaba doble.
+  - El periodo ahora es la **fecha de la glosa**, ya no la fecha en que se creó la respuesta.
+- **Pendientes:**
+  - Se cuenta cada **renglón de glosa del periodo** que no tiene ninguna respuesta confirmada.
+  - Antes eran documentos sin ningún trámite, sobre todo el histórico y con devoluciones: un documento respondido a medias aparecía como resuelto.
+  - El listado sigue agrupado por documento.
+- **Verificación:** en noviembre de 2026 contra DGH, el aceptado ($31.191.361) y el pendiente ($1.013.870.959, 12.049 renglones) quedan idénticos a los del tablero.
+- **Sin cambios:** el valor glosado y los desgloses (las glosas repetidas se siguen contando).
+- **Tablero Glosapp:** los cambios que le corresponden quedan en `docs/tablero_glosapp_cambios.sql`.
+  - No quitar las glosas repetidas.
+  - Tratar las "Factura devuelta" como devolución.
+  - Si la factura no trae EPS, tomar la del contrato.
+- **Portal web:** los textos de ayuda de Gestión explican el criterio nuevo.
+
+---
+
 ## [0.21.0] - 2026-12-24
 
 ### 🧾 Nueva EPS — nueva regla antes del intermedio
